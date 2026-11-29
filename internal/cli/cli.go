@@ -46,7 +46,7 @@ const helpText = `Usage: catchup [agent[/<rank>]] [flags]        read a past ses
        catchup fork --into <agent> --from <file | - | url>
        catchup install-skill [agent]
 
-Agents: amp, codex, claude, agy (Antigravity), cline, copilot, cursor, deepseek (dsh),
+Agents: amp, codex, claude (cc), agy (Antigravity), cline, copilot, cursor, deepseek (dsh),
 grok, grokbot, kimi, opencode, pi-agent, zcode
 Omit the agent to use whichever has the newest session here. Bare ` + "`catchup`" + `
 prints that session in full, as Markdown. The flags refine three things:
@@ -62,8 +62,8 @@ RECAP — how much of the session (default: all of it)
 
 FIND — which session (default: newest here)
   --list              list recent sessions here, across every agent
-  -q, --query <text>  search by keyword (implies --list); on a session you
-                      already picked, read the exchanges holding it
+  -q, --query <text>  search by keyword (implies --list); with --id or a
+                      rank, read the exchanges holding it
   <agent>/<rank>      the Nth newest, e.g. codex/3; with -q, the Nth match
   --id <id>           an exact session id
   --all-dirs          search sessions across all directories
@@ -92,7 +92,7 @@ Examples:
   catchup claude --since-compact       recover a Claude session after compaction
   catchup codex -q "deploy"            find the Codex session about deploys
   catchup codex/3                      read the 3rd most recent Codex session
-  catchup codex/3 -q "deploy"          ...just its exchanges about deploys
+  catchup codex/3 -q "deploy"          the 3rd match, just its deploy exchanges
   catchup claude --dir ~/src/proj      latest session from another directory
   catchup claude --agent --last 20     detailed context for an LLM agent
   catchup fork --into codex            hand the newest session here to Codex

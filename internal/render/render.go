@@ -180,8 +180,8 @@ func tableList(w io.Writer, provider string, summaries []session.Summary, showDi
 			runewidth.FillRight(ages[i], updW),
 			runewidth.Truncate(cell, titleW, "…"),
 		)
-		if s.Match != nil {
-			fmt.Fprintf(w, "  id: %s\n", oneLine(s.Ref.SessionID))
+		if id := oneLine(s.Ref.SessionID); s.Match != nil && id != "" {
+			fmt.Fprintf(w, "  id: %s\n", id)
 		}
 		if showDirs && s.Cwd != "" {
 			fmt.Fprintf(w, "  dir: %s\n", oneLine(s.Cwd))

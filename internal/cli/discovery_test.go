@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wilbeibi/catchup/internal/session"
 )
@@ -34,9 +35,13 @@ func TestDiscoveryAcrossDirectories(t *testing.T) {
 	}
 	// A newer session the query does not match makes bare rank 1 a different
 	// session from searched rank 1, so the search listing must give the id.
-	newer := strings.NewReplacer("sess-1", "sess-2", "hello from", "unrelated", "2026-06-26", "2026-06-27").Replace(fxBody(rollout))
+	newer := strings.NewReplacer("sess-1", "sess-2", "hello from", "unrelated").Replace(fxBody(rollout))
 	path := filepath.Join(roots.Codex, "sessions", "2026", "06", "26", "rollout-sess-2.jsonl")
 	if err := os.WriteFile(path, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
 		t.Fatal(err)
 	}
 	if out := runWithCwd(t, roots, fxDir("/elsewhere"), "codex/1", "--all-dirs"); !strings.Contains(out, "unrelated cli test") {
