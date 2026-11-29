@@ -64,7 +64,7 @@ FIND — which session (default: newest here)
   --list              list recent sessions here, across every agent
   -q, --query <text>  search by keyword (implies --list); on a session you
                       already picked, read the exchanges holding it
-  <agent>/<rank>      the Nth newest, e.g. codex/3
+  <agent>/<rank>      the Nth newest, e.g. codex/3; with -q, the Nth match
   --id <id>           an exact session id
   --all-dirs          search sessions across all directories
   --dir <path>        sessions from another directory, not the cwd
@@ -413,6 +413,9 @@ func selectProvider(name string) (session.Provider, error) {
 		}
 		if name == "antigravity" {
 			return nil, fmt.Errorf(`unknown agent "antigravity"; Antigravity's agent name is agy`)
+		}
+		if name == "cc" {
+			return nil, fmt.Errorf(`unknown agent "cc"; Claude Code's agent name is claude`)
 		}
 		if name == "dsh" {
 			return nil, fmt.Errorf(`unknown agent "dsh"; DeepSeek Harness's agent name is deepseek`)

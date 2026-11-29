@@ -96,7 +96,7 @@ Use `fork` to continue with the same agent and keep native session state. Use `f
 
 Every supported agent can supply a handoff. Amp, Grok Bot, Kimi, ZCode, and DeepSeek Harness cannot be launched as interactive `--into` targets; save the transcript and open it in those tools instead.
 
-Use `--all-dirs` again when selecting a search result by rank, or select its stable ID with `--id`.
+Select a search result by the ID it lists, with `--id`. Selecting it by rank needs the same `-q` and `--all-dirs`, and shows only the matching exchanges.
 Listings show each session's directory and recorded parent or fork relationship.
 Codex and Antigravity native titles are searchable (including renamed Codex titles). A title-only match opens the whole conversation.
 

@@ -32,6 +32,19 @@ func TestDiscoveryAcrossDirectories(t *testing.T) {
 	if !strings.Contains(out, "hello from cli test") {
 		t.Fatal(out)
 	}
+	// A newer session the query does not match makes bare rank 1 a different
+	// session from searched rank 1, so the search listing must give the id.
+	newer := strings.NewReplacer("sess-1", "sess-2", "hello from", "unrelated", "2026-06-26", "2026-06-27").Replace(fxBody(rollout))
+	path := filepath.Join(roots.Codex, "sessions", "2026", "06", "26", "rollout-sess-2.jsonl")
+	if err := os.WriteFile(path, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := runWithCwd(t, roots, fxDir("/elsewhere"), "codex/1", "--all-dirs"); !strings.Contains(out, "unrelated cli test") {
+		t.Fatalf("fixture: bare rank 1 is not the newer session: %s", out)
+	}
+	if out := runWithCwd(t, roots, fxDir("/elsewhere"), "codex", "--all-dirs", "-q", "hello"); !strings.Contains(out, "id: sess-1") {
+		t.Fatalf("search listing lacks the matched session's id: %s", out)
+	}
 	out = runWithCwd(t, roots, fxDir("/elsewhere"), "codex", "--all-dirs", "--list")
 	if !strings.Contains(out, fxDir("/home/u/src/proj")) {
 		t.Fatalf("directory missing: %s", out)

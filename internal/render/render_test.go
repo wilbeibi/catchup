@@ -380,12 +380,12 @@ func TestListShowsTheMatch(t *testing.T) {
 	if !strings.Contains(out, "MATCH") || strings.Contains(out, "TITLE") {
 		t.Errorf("queried listing should head the column MATCH, not TITLE:\n%s", out)
 	}
-	// One row stays one line: the passage's own newlines are the table's problem.
+	// The passage's own newlines are the table's problem; only the id adds a line.
 	if !strings.Contains(out, "the egress rule was wrong") {
 		t.Errorf("match not collapsed onto the row:\n%s", out)
 	}
-	if n := strings.Count(strings.TrimSpace(out), "\n"); n != 1 {
-		t.Errorf("listing is %d lines past the header, want 1:\n%s", n, out)
+	if n := strings.Count(strings.TrimSpace(out), "\n"); n != 2 {
+		t.Errorf("listing is %d lines past the header, want 2:\n%s", n, out)
 	}
 	if !strings.Contains(out, "…the egress") || !strings.Contains(out, "wrong…") {
 		t.Errorf("a windowed passage should be elided on both sides:\n%s", out)
