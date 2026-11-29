@@ -117,12 +117,13 @@ func list(w io.Writer, provider string, summaries []session.Summary, f session.F
 
 // tableList renders the human listing: columns are "SESSION", "UPDATED", and
 // either "TITLE" or, when the listing carried a query, "MATCH". SESSION is the
-// selector the reader would retype (claude/3), not the session id — nobody types
-// a UUID by hand, and the id is one --json away for the scripts that want it.
+// selector the reader would retype (claude/3), not the session id, which an
+// unqueried listing leaves to --json. A queried rank means nothing without its
+// query, so those rows add the id that opens the same session on its own.
 // The last column takes whatever width is left, since it is the only one that
 // answers "was this the one?"; under a query the passage that matched answers
 // that better than a title the reader did not search for, and the title stays
-// one --json away like the id. Columns are aligned with
+// one --json away. Columns are aligned with
 // display-width-aware padding so CJK characters (2 columns each in terminals)
 // align correctly.
 func tableList(w io.Writer, provider string, summaries []session.Summary, showDirs bool) error {
@@ -179,6 +180,9 @@ func tableList(w io.Writer, provider string, summaries []session.Summary, showDi
 			runewidth.FillRight(ages[i], updW),
 			runewidth.Truncate(cell, titleW, "…"),
 		)
+		if id := oneLine(s.Ref.SessionID); s.Match != nil && id != "" {
+			fmt.Fprintf(w, "  id: %s\n", id)
+		}
 		if showDirs && s.Cwd != "" {
 			fmt.Fprintf(w, "  dir: %s\n", oneLine(s.Cwd))
 		}

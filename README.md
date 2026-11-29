@@ -56,7 +56,7 @@ herdr plugin install wilbeibi/herdr-catchup
 
 ## Usage
 
-Agents: `claude` · `codex` · `copilot` · `cursor` · `cline` · `kimi` · `agy` (Antigravity) · `opencode` · `pi-agent` · `zcode` · `deepseek` (dsh) · `grok` · `grokbot` · `amp`
+Agents: `claude` (cc) · `codex` · `copilot` · `cursor` · `cline` · `kimi` · `agy` (Antigravity) · `opencode` · `pi-agent` · `zcode` · `deepseek` (dsh) · `grok` · `grokbot` · `amp`
 
 `cursor` reads CLI and desktop IDE history. IDE IDs use `ide:<id>` and retain mid-turn user messages and failed commands from the desktop database. Compaction boundaries and API stop events are unavailable. Continue in Cursor IDE, or hand off with `catchup fork cursor --id ide:<id> --into codex`.
 
@@ -87,7 +87,7 @@ catchup <agent>/3 --agent                # read 3rd newest session
 catchup <agent> --id <id> --agent        # read exact session
 catchup <agent> --list                   # list recent sessions
 catchup <agent> -q "auth"                # search sessions
-catchup <agent>/3 -q "auth"              # read only its auth exchanges
+catchup <agent>/3 -q "auth"              # 3rd match, only its auth exchanges
 
 catchup <agent> --json                   # render JSON; also --html
 ```
@@ -96,7 +96,7 @@ Use `fork` to continue with the same agent and keep native session state. Use `f
 
 Every supported agent can supply a handoff. Amp, Grok Bot, Kimi, ZCode, and DeepSeek Harness cannot be launched as interactive `--into` targets; save the transcript and open it in those tools instead.
 
-Use `--all-dirs` again when selecting a search result by rank, or select its stable ID with `--id`.
+Select a search result by the ID it lists, with `--id`. Selecting it by rank needs the same `-q` and `--all-dirs`, and shows only the matching exchanges.
 Listings show each session's directory and recorded parent or fork relationship.
 Codex and Antigravity native titles are searchable (including renamed Codex titles). A title-only match opens the whole conversation.
 
