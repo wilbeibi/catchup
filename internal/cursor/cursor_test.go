@@ -98,9 +98,12 @@ var chatMessages = []string{
 	`{"role":"system","content":"You are an AI coding assistant, powered by Composer."}`,
 	`{"role":"user","content":"<user_info>\nOS Version: linux\n</user_info>"}`,
 	`{"role":"user","content":[{"type":"text","text":"<timestamp>Friday, Jul 17, 2026</timestamp>\n<user_query>\nsupport cursor\n</user_query>"}]}`,
-	`{"role":"assistant","content":[{"type":"reasoning","text":"hidden"},{"type":"text","text":"I will inspect the format."},{"type":"tool-call"}]}`,
-	`{"role":"tool","content":[{"type":"tool-result","text":"tool output"}]}`,
-	`{"role":"user","content":[{"type":"text","text":"<user_query>finish it</user_query>"}]}`,
+	`{"role":"assistant","content":[{"type":"reasoning","text":"hidden"},{"type":"text","text":"I will inspect the format."},{"type":"tool-call","toolCallId":"c1","toolName":"Shell","args":{"command":"exit 2"}},{"type":"tool-call","toolCallId":"c2","toolName":"Shell","args":{"command":"true"}}]}`,
+	`{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","toolName":"Shell","result":"exit 2"}],"providerOptions":{"cursor":{"highLevelToolCallResult":{"isError":false,"output":{"failure":{"exitCode":2}}}}}}`,
+	`{"role":"tool","content":[{"type":"tool-result","toolCallId":"c2","toolName":"Shell","result":"tool output"}],"providerOptions":{"cursor":{"highLevelToolCallResult":{"isError":false,"output":{"exitCode":0}}}}}`,
+	`{"role":"user","content":"Your conversation was summarized:\n<summary_content>\nquoted <user_query> in summary\n</summary_content>","providerOptions":{"cursor":{"isSummary":true}}}`,
+	`{"role":"user","content":"<timestamp>Wed</timestamp>\n<system_notification>\n<task>bg</task>\n</system_notification>\n<user_query>Briefly inform the user about the task result.</user_query>"}`,
+	`{"role":"user","content":[{"type":"text","text":"<user_query>finish <user_query> tag</user_query>"}]}`,
 	`{"role":"assistant","content":[{"type":"text","text":"done"}]}`,
 }
 
@@ -128,25 +131,30 @@ func TestReadCursorSession(t *testing.T) {
 	if thread.Source.Metadata["title"] != "Cursor support" {
 		t.Fatalf("title = %+v", thread.Source.Metadata)
 	}
+	vis := thread.Visible(nil).Entries
 	want := []session.Entry{
 		{Kind: session.KindMessage, Role: session.RoleUser, Text: "support cursor"},
 		{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "I will inspect the format."},
-		{Kind: session.KindMessage, Role: session.RoleUser, Text: "finish it"},
+		{Kind: session.KindFailure, Role: session.RoleTool, Tool: "Shell", Input: `{"command":"exit 2"}`, Text: "exit 2"},
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "finish <user_query> tag"},
 		{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "done"},
 	}
-	if len(thread.Entries) != len(want) {
-		t.Fatalf("got %d entries, want %d: %+v", len(thread.Entries), len(want), thread.Entries)
+	if len(vis) != len(want) {
+		t.Fatalf("got %d visible entries, want %d: %+v", len(vis), len(want), vis)
 	}
 	for i, w := range want {
-		g := thread.Entries[i]
-		if g.Kind != w.Kind || g.Role != w.Role || g.Text != w.Text {
+		g := vis[i]
+		if g.Kind != w.Kind || g.Role != w.Role || g.Tool != w.Tool || g.Input != w.Input || g.Text != w.Text {
 			t.Errorf("entry %d = %+v, want %+v", i, g, w)
 		}
 	}
-	for _, e := range thread.Entries {
+	if len(thread.Visible([]string{session.KindToolCall}).Entries) != len(want)+2 {
+		t.Fatalf("with tools = %+v", thread.Visible([]string{session.KindToolCall}).Entries)
+	}
+	for _, e := range vis {
 		if strings.Contains(e.Text, "tool output") || strings.Contains(e.Text, "hidden") ||
 			strings.Contains(e.Text, "user_info") || strings.Contains(e.Text, "Composer") {
-			t.Fatalf("noise leaked into timeline: %+v", thread.Entries)
+			t.Fatalf("noise leaked into timeline: %+v", vis)
 		}
 	}
 }
@@ -239,8 +247,9 @@ func TestReadsLiveWALDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(thread.Entries) != 4 || thread.Entries[3].Text != "done" {
-		t.Fatalf("live WAL rows missing from timeline: %+v", thread.Entries)
+	vis := thread.Visible(nil).Entries
+	if len(vis) != 5 || vis[4].Text != "done" {
+		t.Fatalf("live WAL rows missing from timeline: %+v", vis)
 	}
 }
 
@@ -264,6 +273,12 @@ func TestListCursorSessions(t *testing.T) {
 	}
 	if sums[0].Rank != 1 || sums[0].Preview != "support cursor" {
 		t.Fatalf("summary fields = %+v", sums[0])
+	}
+	for _, show := range [][]string{nil, {session.KindToolCall}} {
+		hits, err := p.List(context.Background(), session.Roots{Cursor: root}, session.ListOptions{Query: `"command":"true"`, Show: show})
+		if err != nil || len(hits) != 2*len(show) {
+			t.Errorf("tool query with show=%v: hits = %+v, %v", show, hits, err)
+		}
 	}
 }
 
@@ -374,5 +389,81 @@ func TestDesktopHistory(t *testing.T) {
 	}
 	if _, err := p.Resolve(ctx, roots, "ide:same-id"); err == nil {
 		t.Error("explicit desktop selection hid its error")
+	}
+}
+
+func TestGrokSwitchResolveByID(t *testing.T) {
+	ctx, grokRoot := context.Background(), t.TempDir()
+	hostDir := filepath.Join(grokRoot, "agent-host", "sessions", "host-1")
+	if err := os.MkdirAll(hostDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(hostDir, "session.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	bid := make([]byte, 32)
+	bid[0] = 1
+	rootHex := strings.Repeat("c", 64)
+	rootBuf := append(append([]byte{0x0a, 32}, bid...), 0x10, 0x01)
+	for _, q := range []string{
+		`CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)`,
+		`CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)`,
+		`INSERT INTO ItemTable VALUES ('agentHost:sessionManifest', '{"sessionId":"host-1","origin":"host-native","createdAtMs":1000,"migratedBlobCount":0,"manifestVersion":1,"latestRootBlobIdHex":"` + rootHex + `"}')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO cursorDiskKV VALUES (?, ?), (?, ?)`,
+		"agentKv:blob:"+hex.EncodeToString(bid), []byte(`{"role":"user","content":[{"type":"text","text":"<user_query>switched cursor</user_query>"}]}`),
+		"agentKv:blob:"+rootHex, rootBuf,
+	); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"schemaVersion":1,"sessionId":"host-1","origin":"host-native","createdAtMs":1000,"updatedAtMs":2000,"isArchived":false,"workspacePaths":["/w"],"latestRootBlobIdHex":"` + rootHex + `"}`
+	if err := os.WriteFile(filepath.Join(hostDir, "meta.json"), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := New()
+	for _, tc := range []struct {
+		name, state string
+		ok          bool
+	}{
+		{"unswitched", "", false},
+		{"inactive", "reverted", false},
+		{"active", "active", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			curRoot := t.TempDir()
+			if tc.state != "" {
+				body := `{"schema":1,"provider":"cursor-cli","state":"` + tc.state + `"}`
+				if err := os.WriteFile(filepath.Join(curRoot, "grok-switch.json"), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			roots := session.Roots{Cursor: curRoot, Grok: grokRoot}
+			src, err := p.Resolve(ctx, roots, "host-1")
+			if (err == nil) != tc.ok {
+				t.Fatalf("Resolve(host-1) = %+v, %v; want ok=%v", src, err, tc.ok)
+			}
+			if rows, err := p.List(ctx, roots, session.ListOptions{}); err != nil || len(rows) != 0 {
+				t.Fatalf("cursor List must not duplicate grok agent-host sessions: %+v, %v", rows, err)
+			}
+			if _, err := p.Resolve(ctx, roots, ""); err == nil {
+				t.Fatal("bare cursor Resolve must not claim grok agent-host sessions")
+			}
+			if tc.ok {
+				if src.Ref.Provider != session.ProviderCursor || src.Ref.SessionID != "host-1" {
+					t.Fatalf("ref = %+v", src.Ref)
+				}
+				th, err := p.Read(ctx, src)
+				if err != nil || len(th.Entries) != 1 || th.Entries[0].Text != "switched cursor" {
+					t.Fatalf("Read = %+v, %v", th, err)
+				}
+			}
+		})
 	}
 }

@@ -2,7 +2,9 @@ package grok
 
 import (
 	"context"
+	"database/sql"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -122,8 +124,11 @@ func TestRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(th.Entries, tc.want) {
-				t.Fatalf("entries =\n%+v\nwant\n%+v", th.Entries, tc.want)
+			if !slices.Equal(th.Visible(nil).Entries, tc.want) {
+				t.Fatalf("entries =\n%+v\nwant\n%+v", th.Visible(nil).Entries, tc.want)
+			}
+			if tc.name == "updates" && len(th.Visible([]string{session.KindToolCall}).Entries) != len(tc.want)+3 {
+				t.Fatalf("with tools =\n%+v", th.Visible([]string{session.KindToolCall}).Entries)
 			}
 			if len(tc.warnings) == 0 && len(th.Warnings) != 0 {
 				t.Fatalf("unexpected warnings: %v", th.Warnings)
@@ -166,6 +171,9 @@ func TestListAndResolve(t *testing.T) {
 			"generated_title": tc.title, "session_summary": "longer summary",
 			"current_model_id": "grok-build", "last_active_at": tc.active.Format(time.RFC3339),
 		}
+		if tc.id == "new" {
+			summary["session_kind"], summary["parent_session_id"], summary["forked_at"] = "headless", "parent-0", "2026-11-29T22:26:04Z"
+		}
 		writeSession(t, root, tc.group, tc.id, summary, acpLog, tc.mtime)
 	}
 	p := New()
@@ -179,9 +187,12 @@ func TestListAndResolve(t *testing.T) {
 		{"limit", session.ListOptions{Limit: 1}, []string{"new"}},
 		{"pre-compaction query", session.ListOptions{Query: "read failed"}, []string{"new", "old"}},
 		{"post-compaction query", session.ListOptions{Query: "finish it"}, []string{"new", "old"}},
+		{"native title query", session.ListOptions{Query: "other session"}, []string{"old"}},
 		{"hidden context", session.ListOptions{Query: "reminder_token"}, nil},
 		{"reasoning", session.ListOptions{Query: "reasoning-only-token"}, nil},
-		{"successful tool", session.ListOptions{Query: "tool-only-token"}, nil},
+		{"successful tool output", session.ListOptions{Query: "tool-only-token"}, nil},
+		{"tool input hidden", session.ListOptions{Query: `"limit":150`}, nil},
+		{"tool input shown", session.ListOptions{Query: `"limit":150`, Show: []string{session.KindToolCall}}, []string{"new", "old"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, err := p.List(context.Background(), roots, tc.opts)
@@ -192,6 +203,9 @@ func TestListAndResolve(t *testing.T) {
 				if row.Ref.SessionID != tc.ids[i] || row.Rank != i+1 || row.Preview != "support grok" {
 					t.Errorf("row %d = %+v", i, row)
 				}
+				if tc.name == "native title query" && (row.Match == nil || row.Match.Kind != "title") {
+					t.Errorf("title match = %+v", row.Match)
+				}
 				src, err := p.Resolve(context.Background(), roots, row.Ref.SessionID)
 				if err != nil || src.Ref != row.Ref || src.Metadata["cwd"] != row.Cwd {
 					t.Errorf("resolve listed id = %+v, %v", src, err)
@@ -200,7 +214,7 @@ func TestListAndResolve(t *testing.T) {
 		})
 	}
 	src, err := p.Resolve(context.Background(), roots, "")
-	if err != nil || src.Ref.SessionID != "new" || src.Metadata["title"] != "grok support" || src.Metadata["model"] != "grok-build" || !src.UpdatedAt.Equal(fresh) {
+	if err != nil || src.Ref.SessionID != "new" || src.Metadata["title"] != "grok support" || src.Metadata["native_title"] != "grok support" || src.Metadata["parent"] != "parent-0" || src.Metadata["relationship"] != "fork" || src.Metadata["model"] != "grok-build" || !src.UpdatedAt.Equal(fresh) {
 		t.Fatalf("newest source = %+v, %v", src, err)
 	}
 	if _, err := p.Resolve(context.Background(), roots, "missing"); err == nil {
@@ -279,5 +293,219 @@ func TestIndexFallbacks(t *testing.T) {
 	}
 	if rows, err := p.List(context.Background(), roots, session.ListOptions{}); err != nil || len(rows) != 0 {
 		t.Fatalf("empty root = %+v, %v", rows, err)
+	}
+}
+
+// Sanitized shapes from live grok 2.0.7 (11c359439e88, public 1.0.98) [unified]
+// sessions 3361a226, a8526e55 (fork), and 5e224adf (husk), inspected 2026-12-01.
+var hostBlobs = []string{
+	`{"role":"system","content":"You are an AI coding assistant."}`,
+	`{"role":"user","content":"<user_info>\nOS Version: darwin\n</user_info>"}`,
+	`{"role":"user","content":[{"type":"text","text":"<timestamp>Tue Dec 1</timestamp>\n<user_query>\ncheck host\n</user_query>"}]}`,
+	`{"role":"user","content":[{"type":"text","text":"<user_query>A background shell command completed. Inform the user.</user_query>"}]}`,
+	`{"role":"assistant","content":[{"type":"reasoning","text":"secret"},{"type":"text","text":"Running checks."},{"type":"tool-call","toolCallId":"c1","toolName":"Shell","args":{"command":"exit 7"}},{"type":"tool-call","toolCallId":"c2","toolName":"Read","args":{"path":"/missing"}},{"type":"tool-call","toolCallId":"c3","toolName":"Shell","args":{"command":"pwd"}}]}`,
+	`{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","toolName":"Shell","result":"exit: 7\nbad_cmd\n"}],"providerOptions":{"cursor":{"highLevelToolCallResult":{"isError":false,"outputDigest":{"failure":{"exitCode":7}}}}}}`,
+	`{"role":"tool","content":[{"type":"tool-result","toolCallId":"c2","toolName":"Read","result":"ENOENT: /missing"}],"providerOptions":{"cursor":{"highLevelToolCallResult":{"isError":true}}}}`,
+	`{"role":"tool","content":[{"type":"tool-result","toolCallId":"c3","toolName":"Shell","result":"/home/u/src/proj\n"}],"providerOptions":{"cursor":{"highLevelToolCallResult":{"isError":false,"outputDigest":{"exitCode":0}}}}}`,
+	`{"role":"assistant","content":[{"type":"text","text":"host done"}]}`,
+}
+
+func writeHostSession(t *testing.T, root, id string, meta map[string]any, manifestVer int, msgs []string, keepWAL bool) *sql.DB {
+	t.Helper()
+	dir := filepath.Join(root, "agent-host", "sessions", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "session.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keepWAL {
+		for _, q := range []string{`PRAGMA journal_mode=WAL`, `PRAGMA wal_autocheckpoint=0`} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, q := range []string{
+		`CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)`,
+		`CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rootHex := emptyRootSHA256
+	if len(msgs) > 0 {
+		var rootBuf []byte
+		for i, m := range msgs {
+			bid := make([]byte, 32)
+			bid[0] = byte(i + 1)
+			if _, err := db.Exec(`INSERT INTO cursorDiskKV VALUES (?, ?)`, "agentKv:blob:"+hex.EncodeToString(bid), []byte(m)); err != nil {
+				t.Fatal(err)
+			}
+			rootBuf = append(append(rootBuf, 0x0a, 32), bid...)
+		}
+		rootHex = strings.Repeat("b", 64)
+		if _, err := db.Exec(`INSERT INTO cursorDiskKV VALUES (?, ?)`, "agentKv:blob:"+rootHex, rootBuf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest, _ := json.Marshal(map[string]any{"sessionId": id, "origin": "host-native", "createdAtMs": 1000, "migratedBlobCount": 0, "manifestVersion": manifestVer, "latestRootBlobIdHex": rootHex})
+	if _, err := db.Exec(`INSERT INTO ItemTable VALUES ('agentHost:sessionManifest', ?), ('agentHost:turnModel', '{"modelId":"grok-4.7"}')`, string(manifest)); err != nil {
+		t.Fatal(err)
+	}
+	if title, _ := meta["projTitle"].(string); title != "" {
+		delete(meta, "projTitle")
+		proj, _ := json.Marshal(map[string]any{"title": title, "updatedAtMs": 2000})
+		if _, err := db.Exec(`INSERT INTO ItemTable VALUES ('agentHost:listingProjection', ?)`, string(proj)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if meta["latestRootBlobIdHex"] == nil {
+		meta["latestRootBlobIdHex"] = rootHex
+	}
+	meta["schemaVersion"], meta["sessionId"], meta["origin"] = 1, id, "host-native"
+	rawMeta, _ := json.Marshal(meta)
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), rawMeta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !keepWAL {
+		db.Close()
+		return nil
+	}
+	return db
+}
+
+func TestAgentHost(t *testing.T) {
+	ctx, root := context.Background(), t.TempDir()
+	roots := session.Roots{Grok: root}
+
+	// Legacy ACP session at t=2s, live WAL agent-host session at t=3s, fork at t=4s.
+	writeSession(t, root, "grp", "legacy", map[string]any{
+		"info": map[string]string{"id": "legacy", "cwd": cwd}, "num_messages": 1,
+		"last_active_at": time.Unix(2, 0).Format(time.RFC3339),
+	}, acpLog, time.Unix(2, 0))
+
+	walDB := writeHostSession(t, root, "host-live", map[string]any{
+		"createdAtMs": 1000, "updatedAtMs": 3000, "isArchived": false,
+		"workspacePaths": []string{cwd}, "projTitle": "Host title",
+	}, 1, hostBlobs, true)
+	defer walDB.Close()
+	if st, err := os.Stat(filepath.Join(root, "agent-host", "sessions", "host-live", "session.sqlite-wal")); err != nil || st.Size() == 0 {
+		t.Fatalf("expected uncheckpointed WAL: %v", err)
+	}
+
+	writeHostSession(t, root, "host-fork", map[string]any{
+		"createdAtMs": 3500, "updatedAtMs": 4000, "isArchived": false, "workspacePaths": []string{cwd},
+	}, 1, hostBlobs[:3], false)
+	writeHostSession(t, root, "host-arch", map[string]any{
+		"createdAtMs": 5000, "updatedAtMs": 5000, "isArchived": true, "workspacePaths": []string{cwd},
+	}, 1, hostBlobs[:3], false)
+	writeHostSession(t, root, "host-sub", map[string]any{
+		"createdAtMs": 6000, "updatedAtMs": 6000, "isArchived": false, "workspacePaths": []string{cwd},
+	}, 1, hostBlobs[:3], false)
+	writeHostSession(t, root, "host-husk", map[string]any{
+		"createdAtMs": 7000, "isArchived": false, "workspacePaths": []string{cwd},
+	}, 1, nil, false)
+
+	daemonDB, err := sql.Open("sqlite", filepath.Join(root, "agent-host", "data.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer daemonDB.Close()
+	for _, q := range []string{
+		`CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)`,
+		`INSERT INTO ItemTable VALUES ('agentHostDaemon:execConfig:host-fork', '{"forkedFromSessionId":"host-live"}')`,
+		`INSERT INTO ItemTable VALUES ('agentHostDaemon:execConfig:host-sub', '{"parent":{"parentSessionId":"host-live"}}')`,
+	} {
+		if _, err := daemonDB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p := New()
+	rows, err := p.List(ctx, roots, session.ListOptions{Cwd: cwd})
+	if err != nil || len(rows) != 3 || rows[0].Ref.SessionID != "host-fork" || rows[1].Ref.SessionID != "host-live" || rows[2].Ref.SessionID != "legacy" {
+		t.Fatalf("merged list = %+v, %v", rows, err)
+	}
+	if rows[0].Parent != "host-live" || rows[0].Relationship != "fork" || rows[0].Title != "proj" {
+		t.Errorf("fork summary = %+v", rows[0])
+	}
+
+	src, err := p.Resolve(ctx, roots, "host-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, err := p.Read(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th.Source.Metadata["title"] != "Host title" || th.Source.Metadata["native_title"] != "Host title" || th.Source.Metadata["model"] != "grok-4.7" {
+		t.Errorf("metadata = %+v", th.Source.Metadata)
+	}
+	wantVisible := []session.Entry{
+		{Kind: "message", Role: "user", Text: "check host"},
+		{Kind: "message", Role: "assistant", Text: "Running checks."},
+		{Kind: "failure", Role: "tool", Tool: "Shell", Input: `{"command":"exit 7"}`, Text: "exit: 7\nbad_cmd\n"},
+		{Kind: "failure", Role: "tool", Tool: "Read", Input: `{"path":"/missing"}`, Text: "ENOENT: /missing"},
+		{Kind: "message", Role: "assistant", Text: "host done"},
+	}
+	if !slices.Equal(th.Visible(nil).Entries, wantVisible) {
+		t.Fatalf("visible =\n%+v\nwant\n%+v", th.Visible(nil).Entries, wantVisible)
+	}
+	if len(th.Visible([]string{session.KindToolCall}).Entries) != 8 {
+		t.Fatalf("with tools = %+v", th.Visible([]string{session.KindToolCall}).Entries)
+	}
+
+	// Tool call inputs stay hidden from -q unless --show tools is set.
+	for _, show := range [][]string{nil, {session.KindToolCall}} {
+		hits, err := p.List(ctx, roots, session.ListOptions{Query: "pwd", Show: show})
+		if err != nil || len(hits) != len(show) {
+			t.Errorf("query pwd with show=%v: %+v, %v", show, hits, err)
+		}
+	}
+
+	// Hidden sessions (archived, subagent, husk) stay out of Resolve(""), but --id resolves them.
+	newest, err := p.Resolve(ctx, roots, "")
+	if err != nil || newest.Ref.SessionID != "host-fork" || newest.Metadata["native_title"] != "" {
+		t.Fatalf("newest = %+v, %v", newest, err)
+	}
+	sub, err := p.Resolve(ctx, roots, "host-sub")
+	if err != nil || sub.Metadata["parent"] != "host-live" || sub.Metadata["relationship"] != "child" {
+		t.Fatalf("subagent resolve = %+v, %v", sub, err)
+	}
+	for _, hiddenID := range []string{"host-arch", "host-husk"} {
+		if _, err := p.Resolve(ctx, roots, hiddenID); err != nil {
+			t.Errorf("explicit %s failed: %v", hiddenID, err)
+		}
+	}
+
+	// Future manifest versions and corrupt databases fail loudly rather than
+	// returning empty threads or exposing subagent sessions.
+	writeHostSession(t, root, "host-v2", map[string]any{"createdAtMs": 1000, "updatedAtMs": 2000, "isArchived": false}, 2, hostBlobs[:3], false)
+	v2Src, err := p.Resolve(ctx, roots, "host-v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Read(ctx, v2Src); err == nil || !strings.Contains(err.Error(), "manifestVersion 2") {
+		t.Fatalf("expected manifestVersion error, got %v", err)
+	}
+	badDB, err := sql.Open("sqlite", filepath.Join(v2Src.Path, "session.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := badDB.Exec(`UPDATE ItemTable SET value='{' WHERE key='agentHost:sessionManifest'`); err != nil {
+		t.Fatal(err)
+	}
+	badDB.Close()
+	if _, err := p.Read(ctx, v2Src); err == nil {
+		t.Fatal("malformed manifest read as empty thread")
+	}
+	if _, err := daemonDB.Exec(`DROP TABLE ItemTable`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.List(ctx, roots, session.ListOptions{Cwd: cwd}); err == nil {
+		t.Fatal("unreadable data.sqlite listed subagent sessions")
 	}
 }

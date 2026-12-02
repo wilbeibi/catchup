@@ -18,6 +18,10 @@ test:
 test-race:
     go test -race ./...
 
+# live smoke and cross-agent handoff test against installed cursor-agent, grok, and agy
+cross-test agents="":
+    CATCHUP_LIVE_AGENTS="{{agents}}" go test -tags=live -v -timeout 4m ./internal/cli -run TestLiveCrossAgents
+
 # format all Go source files
 fmt:
     go fmt ./...

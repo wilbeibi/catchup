@@ -13,7 +13,7 @@ Add `--agent` to session reads below to include failed tool calls and avoid repe
 # RECAP — how much (default: all of it)
 catchup <agent> --since-compact    # what the agent itself resumed with — the default recovery read
 catchup <agent> --last 20          # just the last 20 exchanges
-catchup <agent> --show tools       # include recorded tool calls (claude, codex, Cursor IDE) and failures
+catchup <agent> --show tools       # include recorded tool calls (agy, claude, codex, cursor, grok) and failures
 
 # FIND — which one (default: newest here)
 catchup --all-dirs -q "topic"      # search all directories and agents
@@ -55,5 +55,5 @@ Preflight session reads into this conversation; listings, metadata, and `fork` d
 
 Run `catchup --help` for every other flag, recipe, and example.
 
-- Codex and Antigravity native titles are searchable. A title-only match reads the whole conversation; it is not a quoted passage.
+- Amp, Antigravity, Codex, and Grok native titles are searchable. A title-only match reads the whole conversation, not a quoted passage.
 - Amp reads locally cached threads only; tool results and reasoning are omitted. Native Amp launch and resume are unsupported.

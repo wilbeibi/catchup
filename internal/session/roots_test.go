@@ -174,4 +174,12 @@ func TestResolveCurrent(t *testing.T) {
 	if len(got) != 1 || got[ProviderAgy] != "sess-3" {
 		t.Fatalf("current = %+v", got)
 	}
+	got = ResolveCurrent(envFrom(map[string]string{"CURSOR_CONVERSATION_ID": "sess-4"}))
+	if len(got) != 1 || got[ProviderCursor] != "sess-4" {
+		t.Fatalf("current = %+v", got)
+	}
+	got = ResolveCurrent(envFrom(map[string]string{"GROK_SESSION_ID": "sess-5", "CURSOR_CONVERSATION_ID": "sess-5"}))
+	if len(got) != 1 || got[ProviderGrok] != "sess-5" {
+		t.Fatalf("unified agent-host env must claim grok without shadowing cursor: %+v", got)
+	}
 }

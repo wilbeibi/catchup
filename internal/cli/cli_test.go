@@ -760,6 +760,10 @@ func TestForkCommand(t *testing.T) {
 		{"copilot with model", session.Source{Ref: session.Ref{Provider: session.ProviderCopilot, SessionID: "gh1"}}, "gpt-5.4", "copilot --resume=gh1 --model gpt-5.4"},
 		{"grok", session.Source{Ref: session.Ref{Provider: session.ProviderGrok, SessionID: "gr1"}}, "", "grok --resume gr1 --fork-session"},
 		{"grok with model", session.Source{Ref: session.Ref{Provider: session.ProviderGrok, SessionID: "gr1"}}, "grok-4.7", "grok --resume gr1 --fork-session -m grok-4.7"},
+		{"agy", session.Source{Ref: session.Ref{Provider: session.ProviderAgy, SessionID: "ag1"}}, "", "agy --conversation ag1"},
+		{"agy with model", session.Source{Ref: session.Ref{Provider: session.ProviderAgy, SessionID: "ag1"}}, "gemini-4-neon-high", "agy --conversation ag1 --model gemini-4-neon-high"},
+		{"cursor", session.Source{Ref: session.Ref{Provider: session.ProviderCursor, SessionID: "cu1"}}, "", "cursor-agent --resume cu1"},
+		{"cursor with model", session.Source{Ref: session.Ref{Provider: session.ProviderCursor, SessionID: "cu1"}}, "composer-2", "cursor-agent --resume cu1 --model composer-2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1055,6 +1059,9 @@ func TestIntoCommandModelPlacement(t *testing.T) {
 		{session.ProviderOpenCode, "--model M --prompt PROMPT"},
 		{session.ProviderCopilot, "--model M -i PROMPT"},
 		{session.ProviderGrok, "-m M PROMPT"},
+		{session.ProviderCursor, "--model M PROMPT"},
+		{session.ProviderCline, "--model M -i PROMPT"},
+		{session.ProviderPiAgent, "--model M PROMPT"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.target, func(t *testing.T) {

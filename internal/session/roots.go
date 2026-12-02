@@ -166,10 +166,13 @@ func ResolveSkillDirs(roots Roots, home string) map[string]string {
 }
 
 // ResolveCurrent reports the session each provider says we are running inside,
-// keyed by provider name. Three agents inject such a signal into every shell
+// keyed by provider name. Five agents inject such a signal into every shell
 // they spawn: Claude Code ($CLAUDE_CODE_SESSION_ID), Copilot CLI
-// ($COPILOT_AGENT_SESSION_ID, whose value is the id --resume takes), and
-// Antigravity CLI ($ANTIGRAVITY_CONVERSATION_ID, the id --conversation takes);
+// ($COPILOT_AGENT_SESSION_ID, whose value is the id --resume takes),
+// Antigravity CLI ($ANTIGRAVITY_CONVERSATION_ID, the id --conversation takes),
+// Grok Build ($GROK_SESSION_ID), and Cursor CLI ($CURSOR_CONVERSATION_ID).
+// Unified agent-host sets both $GROK_SESSION_ID and $CURSOR_CONVERSATION_ID for
+// a Grok session, so $GROK_SESSION_ID claims the shell and leaves Cursor unset;
 // Codex and OpenCode spawn shells indistinguishable from a plain terminal, so
 // they contribute nothing. A provider absent from the map (or mapped to "")
 // has no in-band current session, and the caller falls back to the newest
@@ -186,6 +189,11 @@ func ResolveCurrent(getenv func(string) string) map[string]string {
 	}
 	if id := getenv("ANTIGRAVITY_CONVERSATION_ID"); id != "" {
 		current[ProviderAgy] = id
+	}
+	if id := getenv("GROK_SESSION_ID"); id != "" {
+		current[ProviderGrok] = id
+	} else if id := getenv("CURSOR_CONVERSATION_ID"); id != "" {
+		current[ProviderCursor] = id
 	}
 	return current
 }

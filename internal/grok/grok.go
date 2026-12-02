@@ -54,7 +54,7 @@ const updatesFile = "updates.jsonl"
 const scanLine = 64 << 20
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
-	infos, err := enumerate(roots.Grok)
+	infos, err := enumerate(ctx, roots.Grok)
 	if err != nil {
 		return session.Source{}, err
 	}
@@ -85,16 +85,20 @@ func (p *Provider) Read(ctx context.Context, src session.Source) (session.Thread
 	if !info.IsDir() {
 		return session.Thread{}, errors.New("grok: source is not a session directory")
 	}
+	if IsAgentHost(src) {
+		return ReadAgentHost(ctx, src)
+	}
 	return readUpdates(src, false)
 }
 
 func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.ListOptions) ([]session.Summary, error) {
-	infos, err := enumerate(roots.Grok)
+	infos, err := enumerate(ctx, roots.Grok)
 	if err != nil {
 		return nil, err
 	}
 	limit := opts.EffectiveLimit()
 	out := make([]session.Summary, 0, limit)
+	stopEarly := opts.Query == "" && len(opts.Show) == 0
 	for _, in := range infos {
 		if len(out) >= limit {
 			break
@@ -109,8 +113,13 @@ func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.L
 		// A query must see the whole session, exactly as a read does — a term
 		// that only exists before a compaction is still in updates.jsonl. A
 		// plain listing needs only a preview, so it stops at the first turn.
-		t, err := readUpdates(src, opts.Query == "")
-		if err != nil || len(t.Entries) == 0 {
+		var t session.Thread
+		if in.host {
+			t, err = readAgentHost(ctx, src, stopEarly)
+		} else {
+			t, err = readUpdates(src, stopEarly)
+		}
+		if err != nil || !opts.Listable(&t) {
 			continue
 		}
 		if !opts.Matches(t) {
@@ -152,6 +161,8 @@ type sessionInfo struct {
 	dir  string
 	sum  grokSummary
 	when time.Time
+	host bool
+	husk bool
 }
 
 // visible reports whether the agent's own listing would show this session. It
@@ -168,6 +179,9 @@ func (in sessionInfo) visible() bool {
 // isHusk mirrors Grok's is_unused_optimistic_husk: a TUI session opened and
 // abandoned before it had a title or a message. Fork provenance exempts one.
 func (in sessionInfo) isHusk() bool {
+	if in.host {
+		return in.husk
+	}
 	if in.sum.SessionKind == "fork" || in.sum.ParentSessionID != "" || in.sum.ForkedAt != "" {
 		return false
 	}
@@ -186,8 +200,20 @@ func (in sessionInfo) source() session.Source {
 	if title := in.title(); title != "" {
 		md["title"] = title
 	}
+	if nt := in.displayTitle(); nt != "" {
+		md["native_title"] = nt
+	}
 	if in.sum.CurrentModelID != "" {
 		md["model"] = in.sum.CurrentModelID
+	}
+	if in.sum.ParentSessionID != "" {
+		md["parent"] = in.sum.ParentSessionID
+		switch {
+		case strings.HasPrefix(in.sum.SessionKind, "subagent"):
+			md["relationship"] = "child"
+		case in.sum.SessionKind == "fork" || in.sum.ForkedAt != "":
+			md["relationship"] = "fork"
+		}
 	}
 	return session.Source{
 		Ref:       session.Ref{Provider: session.ProviderGrok, SessionID: id},
@@ -223,30 +249,36 @@ func (in sessionInfo) displayTitle() string {
 // sessions newest-first. A session directory without a readable summary.json is
 // skipped: summary.json is the index entry, and Grok itself treats a directory
 // without one as an images-only stub rather than a session.
-func enumerate(root string) ([]sessionInfo, error) {
-	dir := filepath.Join(root, "sessions")
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+func enumerate(ctx context.Context, root string) ([]sessionInfo, error) {
 	var out []sessionInfo
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || d.Name() != "summary.json" {
+	dir := filepath.Join(root, "sessions")
+	if _, err := os.Stat(dir); err == nil {
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || d.Name() != "summary.json" {
+				return nil
+			}
+			b, e := os.ReadFile(p)
+			if e != nil {
+				return nil
+			}
+			var s grokSummary
+			if json.Unmarshal(b, &s) != nil {
+				return nil
+			}
+			out = append(out, sessionInfo{dir: filepath.Dir(p), sum: s, when: summaryTime(s, p)})
 			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		b, e := os.ReadFile(p)
-		if e != nil {
-			return nil
-		}
-		var s grokSummary
-		if json.Unmarshal(b, &s) != nil {
-			return nil
-		}
-		out = append(out, sessionInfo{dir: filepath.Dir(p), sum: s, when: summaryTime(s, p)})
-		return nil
-	})
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	hostInfos, err := enumerateAgentHost(ctx, root)
 	if err != nil {
 		return nil, err
 	}
+	out = append(out, hostInfos...)
 	// Newest first. last_active_at is Grok's own recency field (it advances only
 	// when content is added), so it outranks updated_at, which metadata-only
 	// writes also touch; the file mtime is the last resort. The id breaks ties so
@@ -255,9 +287,24 @@ func enumerate(root string) ([]sessionInfo, error) {
 		if !out[i].when.Equal(out[j].when) {
 			return out[i].when.After(out[j].when)
 		}
+		if out[i].host != out[j].host {
+			return out[i].host
+		}
 		return out[i].sum.Info.ID < out[j].sum.Info.ID
 	})
-	return out, nil
+	seen := make(map[string]bool, len(out))
+	dedup := out[:0]
+	for _, in := range out {
+		id := in.sum.Info.ID
+		if id == "" {
+			id = filepath.Base(in.dir)
+		}
+		if !seen[id] {
+			seen[id] = true
+			dedup = append(dedup, in)
+		}
+	}
+	return dedup, nil
 }
 
 // summaryTime reads a session's recency, falling back from last_active_at to
@@ -482,6 +529,9 @@ func readUpdates(src session.Source, stopAfterUser bool) (session.Thread, error)
 				name = tc.Meta.Tool.Name
 			}
 			calls[tc.ToolCallID] = toolCall{name: name, input: tc.RawInput}
+			if name != "" {
+				entries = append(entries, session.ToolCall(name, tc.RawInput, ts))
+			}
 		case "tool_call_update":
 			var tu acpToolUpdate
 			if json.Unmarshal(raw, &tu) != nil || tu.Status != "failed" || tu.ToolCallID == "" || answered[tu.ToolCallID] {

@@ -130,7 +130,7 @@ Devin URL imports use `fork --from`; local discovery, search, and native Devin r
 
 - One agent at a time. It does not merge histories.
 - Human Markdown and HTML contain the conversation only.
-- `--agent`, `--json`, and `fork --into` also retain tool calls the source log marked failed. Successful tool activity and reasoning traces remain stripped by default; `--show tools` includes recorded tool calls where supported (Claude Code, Codex, Cursor IDE).
+- `--agent`, `--json`, and `fork --into` also retain tool calls the source log marked failed. Successful tool activity and reasoning traces remain stripped by default; `--show tools` includes recorded tool calls where supported (Antigravity, Claude Code, Codex, Cursor, Grok Build).
 - Read-only, except `fork`.
 - Same-agent `fork` uses the agent's native resume path where supported, so it keeps real session state (agents without a CLI resume direct you to `fork --into`).
 - Same-agent `fork --into` is the opposite trade: native state is dropped for a clean context.
