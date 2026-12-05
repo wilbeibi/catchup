@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"strings"
 
 	"github.com/wilbeibi/catchup/internal/cli"
 	"github.com/wilbeibi/catchup/internal/session"
@@ -22,6 +24,21 @@ var skillMD []byte
 
 // version is stamped by goreleaser (-X main.version=...) on release builds.
 var version = "dev"
+
+// buildVersion falls back to the module version Go records, since
+// `go install ...@vX.Y.Z` cannot pass ldflags. Only a release tag counts:
+// local builds, "(devel)" or a pseudo-version, stay "dev".
+func buildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if version != "dev" || !ok {
+		return version
+	}
+	v, release := strings.CutPrefix(info.Main.Version, "v")
+	if !release || strings.ContainsAny(v, "-+") {
+		return version
+	}
+	return v
+}
 
 func main() {
 	ctx := context.Background()
@@ -40,7 +57,7 @@ func main() {
 	current := session.ResolveCurrent(os.Getenv)
 	skillDirs := session.ResolveSkillDirs(roots, home)
 
-	if err := cli.Run(ctx, os.Args[1:], roots, current, skillDirs, skillMD, version, cwd, os.Stdin, os.Stdout, os.Stderr); err != nil {
+	if err := cli.Run(ctx, os.Args[1:], roots, current, skillDirs, skillMD, buildVersion(), cwd, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		// A fork replaces this terminal's occupant with another agent, so
 		// that agent's exit status is the run's answer and is passed through
 		// unannounced: it has already reported itself, and a wrapper reading
