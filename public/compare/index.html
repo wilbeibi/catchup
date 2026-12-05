@@ -58,7 +58,7 @@
     {
       "@type": "Question",
       "name": "Which agents can actually fork a session rather than resume it?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Claude Code, Codex, OpenCode, Pi Agent, and Grok Build have a fork of their own, so continuing leaves the original session untouched. Copilot CLI, Cursor, Cline, Kimi, Antigravity, and DeepSeek Harness resume in place. Native resume is unsupported for ZCode and Amp. All thirteen can supply a handoff; Claude Code, Codex, Copilot CLI, Cursor, Cline, Antigravity, OpenCode, Pi Agent, and Grok Build can be launched as interactive targets." }
+      "acceptedAnswer": { "@type": "Answer", "text": "Claude Code, Codex, OpenCode, Pi Agent, and Grok Build have a fork of their own, so continuing leaves the original session untouched. Copilot CLI, Cursor, Cline, Antigravity, and DeepSeek Harness resume in place. Native resume is unsupported for ZCode and Amp. All twelve can supply a handoff; Claude Code, Codex, Copilot CLI, Cursor, Cline, Antigravity, OpenCode, Pi Agent, and Grok Build can be launched as interactive targets." }
     },
     {
       "@type": "Question",
@@ -119,7 +119,6 @@
         <tr><th>Grok Build</th><td><code>grok</code></td><td>Forks — original untouched</td><td><code>grok --resume &lt;id&gt; --fork-session</code></td></tr>
         <tr><th>Cursor</th><td><code>cursor</code></td><td>Resumes in place</td><td><code>cursor-agent --resume &lt;id&gt;</code></td></tr>
         <tr><th>Cline</th><td><code>cline</code></td><td>Resumes in place</td><td><code>cline -i --id &lt;id&gt;</code></td></tr>
-        <tr><th>Kimi</th><td><code>kimi</code></td><td>Resumes in place</td><td><code>kimi --session &lt;id&gt;</code></td></tr>
         <tr><th>Antigravity</th><td><code>agy</code></td><td>Resumes in place</td><td><code>agy --conversation &lt;id&gt;</code></td></tr>
         <tr><th>Copilot CLI</th><td><code>copilot</code></td><td>Resumes in place</td><td><code>copilot --resume=&lt;id&gt;</code></td></tr>
         <tr><th>DeepSeek Harness</th><td><code>deepseek</code></td><td>Resumes in place</td><td><code>dsh --profile tui --resume &lt;id&gt;</code></td></tr>
@@ -154,7 +153,7 @@
     <p>Not worse, different. A summary you wrote is shorter and reflects your judgment about what mattered; a transcript is complete but longer and includes detail nobody needs. The transcript's advantage is that it costs nothing to produce and cannot forget something you did not think to write down.</p>
 
     <h3>Which agents can actually fork a session rather than resume it?</h3>
-    <p>Claude Code, Codex, OpenCode, Pi Agent, and Grok Build have a fork of their own, so continuing leaves the original session untouched. Copilot CLI, Cursor, Cline, Kimi, Antigravity, and DeepSeek Harness resume in place. Native resume is unsupported for ZCode and Amp. All thirteen can supply a handoff; Claude Code, Codex, Copilot CLI, Cursor, Cline, Antigravity, OpenCode, Pi Agent, and Grok Build can be launched as interactive targets.</p>
+    <p>Claude Code, Codex, OpenCode, Pi Agent, and Grok Build have a fork of their own, so continuing leaves the original session untouched. Copilot CLI, Cursor, Cline, Antigravity, and DeepSeek Harness resume in place. Native resume is unsupported for ZCode and Amp. All twelve can supply a handoff; Claude Code, Codex, Copilot CLI, Cursor, Cline, Antigravity, OpenCode, Pi Agent, and Grok Build can be launched as interactive targets.</p>
 
     <h3>Can any tool move native session state between two different agents?</h3>
     <p>No. Agents store different things in incompatible formats, so nothing can reconstruct one agent's internal state inside another. Anything crossing agents carries a transcript. Only same-agent resume preserves real state.</p>
