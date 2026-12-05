@@ -40,7 +40,6 @@ brews:
     license: MIT
 
 # Appended to every GitHub release body, after docs/releases/<tag>.md.
-# Release pages are indexed; these links give the answer pages a path in.
 release:
   footer: |
     ## Guides
