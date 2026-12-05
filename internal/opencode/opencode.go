@@ -14,7 +14,10 @@
 // packages/schema/src/session-message.ts (session_message.data per type).
 // Checked against databases written by @opencode/cli 2.1.4 (fresh sessions and
 // migrated 1.19.4 and beta-19271 databases), and the v2.0.32 layout reported in
-// issue #26.
+// issue #26. From migration 20261029002625_session_part (seen in 2.4.4 and
+// 2.4.5), new assistant rows keep "content":[] and store each content item, in
+// the same shape, as a session_part row ordered by ordinal; rows written before
+// the migration keep their items inline.
 //
 // In 2.x, user rows and the text items of assistant rows form the timeline, a
 // tool item whose state.status is error becomes a failure entry, and a
@@ -66,7 +69,7 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 		return session.Source{}, err
 	}
 	defer db.Close()
-	v2, err := isV2(ctx, db)
+	v2, err := hasTable(ctx, db, "session_v2")
 	if err != nil {
 		return session.Source{}, err
 	}
@@ -87,7 +90,7 @@ func (p *Provider) Read(ctx context.Context, src session.Source) (session.Thread
 		return session.Thread{}, fmt.Errorf("opencode: %w", err)
 	}
 	defer db.Close()
-	v2, err := isV2(ctx, db)
+	v2, err := hasTable(ctx, db, "session_v2")
 	if err != nil {
 		return session.Thread{}, err
 	}
@@ -106,7 +109,7 @@ func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.L
 		return nil, err
 	}
 	defer db.Close()
-	v2, err := isV2(ctx, db)
+	v2, err := hasTable(ctx, db, "session_v2")
 	if err != nil {
 		return nil, err
 	}
@@ -127,10 +130,11 @@ func open(root string) (*sql.DB, string, error) {
 	return db, path, nil
 }
 
-// isV2 reports whether the database has OpenCode 2.x session tables.
-func isV2(ctx context.Context, db *sql.DB) (bool, error) {
+// hasTable reports whether the database has the named table: session_v2 marks
+// an OpenCode 2.x database, session_part a 2.4 one.
+func hasTable(ctx context.Context, db *sql.DB, name string) (bool, error) {
 	var n int
-	err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'`).Scan(&n)
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n)
 	return n > 0, err
 }
 
@@ -202,7 +206,15 @@ func listSessions(ctx context.Context, db *sql.DB, path string, v2 bool, opts se
 	defer rows.Close()
 	matchText, firstText := matchText, firstText
 	if v2 {
-		matchText, firstText = matchTextV2, firstTextV2
+		parts, err := hasTable(ctx, db, "session_part")
+		if err != nil {
+			return nil, err
+		}
+		texts := v2Texts(parts)
+		matchText = func(ctx context.Context, db *sql.DB, id, q string) (string, string, bool, error) {
+			return matchTextV2(ctx, db, texts, id, q)
+		}
+		firstText = func(ctx context.Context, db *sql.DB, id string) string { return firstTextV2(ctx, db, texts, id) }
 	}
 
 	q := strings.ToLower(opts.Query)
@@ -297,19 +309,30 @@ func firstText(ctx context.Context, db *sql.DB, sessionID string) string {
 }
 
 // v2Texts selects a 2.x session's message text in timeline order (seq, item):
-// each user row's text and each text item of an assistant row's content.
-const v2Texts = `
+// each user row's text and each text item of an assistant row's content, inline
+// or, when parts is set, in session_part.
+func v2Texts(parts bool) string {
+	q := `
 	SELECT seq, 0 AS item, type AS role, json_extract(data,'$.text') AS text
 	  FROM session_message WHERE session_id = ?1 AND type = 'user'
 	UNION ALL
 	SELECT m.seq, c.key, m.type, json_extract(c.value,'$.text')
 	  FROM session_message m, json_each(m.data,'$.content') c
 	  WHERE m.session_id = ?1 AND m.type = 'assistant' AND json_extract(c.value,'$.type') = 'text'`
+	if parts {
+		q += `
+	UNION ALL
+	SELECT m.seq, p.ordinal, m.type, json_extract(p.data,'$.text')
+	  FROM session_message m JOIN session_part p ON p.message_id = m.id
+	  WHERE m.session_id = ?1 AND m.type = 'assistant' AND p.type = 'text'`
+	}
+	return q
+}
 
 // matchTextV2 is matchText over the 2.x tables.
-func matchTextV2(ctx context.Context, db *sql.DB, sessionID, lowerQuery string) (role, text string, ok bool, err error) {
+func matchTextV2(ctx context.Context, db *sql.DB, texts, sessionID, lowerQuery string) (role, text string, ok bool, err error) {
 	err = db.QueryRowContext(ctx,
-		`SELECT role, text FROM (`+v2Texts+`) WHERE instr(lower(text), ?2) > 0 ORDER BY seq, item LIMIT 1`,
+		`SELECT role, text FROM (`+texts+`) WHERE instr(lower(text), ?2) > 0 ORDER BY seq, item LIMIT 1`,
 		sessionID, lowerQuery,
 	).Scan(&role, &text)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -321,9 +344,9 @@ func matchTextV2(ctx context.Context, db *sql.DB, sessionID, lowerQuery string) 
 	return role, text, true, nil
 }
 
-func firstTextV2(ctx context.Context, db *sql.DB, sessionID string) string {
+func firstTextV2(ctx context.Context, db *sql.DB, texts, sessionID string) string {
 	var s sql.NullString
-	if db.QueryRowContext(ctx, `SELECT text FROM (`+v2Texts+`) ORDER BY seq, item LIMIT 1`, sessionID).Scan(&s) != nil {
+	if db.QueryRowContext(ctx, `SELECT text FROM (`+texts+`) ORDER BY seq, item LIMIT 1`, sessionID).Scan(&s) != nil {
 		return ""
 	}
 	return s.String
@@ -405,8 +428,16 @@ func readThread(ctx context.Context, db *sql.DB, src session.Source) (session.Th
 }
 
 func readThreadV2(ctx context.Context, db *sql.DB, src session.Source) (session.Thread, error) {
+	hasParts, err := hasTable(ctx, db, "session_part")
+	if err != nil {
+		return session.Thread{}, err
+	}
+	parts := `'[]'`
+	if hasParts {
+		parts = `(SELECT json_group_array(json(data) ORDER BY ordinal) FROM session_part WHERE message_id = m.id)`
+	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT type, time_created, data FROM session_message WHERE session_id = ? ORDER BY seq`,
+		`SELECT type, time_created, data, `+parts+` FROM session_message m WHERE session_id = ? ORDER BY seq`,
 		src.Ref.SessionID,
 	)
 	if err != nil {
@@ -417,9 +448,9 @@ func readThreadV2(ctx context.Context, db *sql.DB, src session.Source) (session.
 	var entries []session.Entry
 	var unknown session.UnknownTypes
 	for rows.Next() {
-		var typ, data string
+		var typ, data, partsJSON string
 		var ms int64
-		if err := rows.Scan(&typ, &ms, &data); err != nil {
+		if err := rows.Scan(&typ, &ms, &data, &partsJSON); err != nil {
 			return session.Thread{}, err
 		}
 		at := msToTime(ms)
@@ -429,7 +460,7 @@ func readThreadV2(ctx context.Context, db *sql.DB, src session.Source) (session.
 				entries = append(entries, session.Entry{Kind: session.KindMessage, Role: session.RoleUser, Text: txt, Time: at})
 			}
 		case "assistant":
-			entries = appendAssistant(entries, &unknown, data, at)
+			entries = appendAssistant(entries, &unknown, data, partsJSON, at)
 		case "compaction":
 			// A running or failed compaction has not replaced the context.
 			var c struct {
@@ -453,7 +484,9 @@ func readThreadV2(ctx context.Context, db *sql.DB, src session.Source) (session.
 
 // appendAssistant appends a 2.x assistant row: its text items joined into one
 // message, split around any failed tool call, which becomes a failure entry.
-func appendAssistant(entries []session.Entry, unknown *session.UnknownTypes, data string, at time.Time) []session.Entry {
+// The items are the row's inline content, or its session_part rows (parts, a
+// JSON array) when the content is empty.
+func appendAssistant(entries []session.Entry, unknown *session.UnknownTypes, data, parts string, at time.Time) []session.Entry {
 	var m struct {
 		Content []struct {
 			Type  string `json:"type"`
@@ -472,6 +505,9 @@ func appendAssistant(entries []session.Entry, unknown *session.UnknownTypes, dat
 		} `json:"content"`
 	}
 	json.Unmarshal([]byte(data), &m)
+	if len(m.Content) == 0 {
+		json.Unmarshal([]byte(parts), &m.Content)
+	}
 	var text []string
 	flush := func() {
 		if len(text) > 0 {
