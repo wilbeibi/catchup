@@ -2,7 +2,7 @@
 
 > Let your next coding agent catch itself up. catchup is a small CLI your agents can run to read prior Claude Code, Codex, Copilot CLI, Cursor, Cline, Kimi, Antigravity, OpenCode, Pi Agent, ZCode, DeepSeek Harness, Grok Build, and Amp sessions and print clean, handoff-ready Markdown.
 
-Open-source CLI · Go · https://catchup.pages.dev/
+Free and open source (MIT) · No account, no hosted service · Go · https://catchup.pages.dev/
 
 ## Install
 
