@@ -15,6 +15,7 @@ Every catchup command is one of three jobs with a session: **recap** it (pull it
 - Install: `brew install wilbeibi/tap/catchup`, `curl -fsSL https://catchup.pages.dev/install.sh | sh`, or `go install github.com/wilbeibi/catchup@latest`
 - Windows install: download a release ZIP from https://github.com/wilbeibi/catchup/releases
 - License: MIT
+- Price: free. No account, no hosted service.
 - Supported agents: Claude Code (`claude`), Codex (`codex`), Copilot CLI (`copilot`), Cursor (`cursor`), Cline (`cline`), Kimi (`kimi`), Antigravity (`agy`), OpenCode (`opencode`), Pi Agent (`pi-agent`), ZCode (`zcode`), DeepSeek Harness (`deepseek`), Grok Build (`grok`), Amp (`amp`)
 
 Key facts:
