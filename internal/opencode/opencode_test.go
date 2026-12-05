@@ -81,6 +81,33 @@ var v2DB = []string{
 	`INSERT INTO session_message(id,session_id,type,seq,time_created,data) VALUES ('m5','ses2','user',0,500,'{"text":"unrelated","time":{"created":500}}')`,
 }
 
+// partTable is OpenCode 2.4's session_part (migration 20261029002625_session_part).
+const partTable = `CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL,
+	ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL,
+	time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))`
+
+// partsDB holds v2DB's sessions as @opencode/cli 2.4.5 writes them: the
+// assistant row keeps "content":[] and each item moves, in the same shape, to a
+// session_part row in ordinal order.
+var partsDB = []string{
+	v2DB[0], v2DB[1], partTable, v2DB[2],
+	`INSERT INTO session_message(id,session_id,type,seq,time_created,data) VALUES
+		('m1','ses1','user',0,1000,'{"text":"hello opencode","time":{"created":1000}}'),
+		('m2','ses1','assistant',1,1100,'{"agent":"orchestrator","model":{"providerID":"deepseek","id":"v4"},"content":[],"finish":"tool-calls","time":{"created":1100}}'),
+		('m3','ses1','synthetic',2,1118,'{"text":"The following tool was executed by the user","time":{"created":1118}}'),
+		('m4','ses1','compaction',3,1120,'{"status":"completed","reason":"manual","summary":"## Goal\n- design xurl","recent":"","time":{"created":1120}}')`,
+	`INSERT INTO session_part(message_id,session_id,ordinal,type,call_id,time_created,time_updated,data) VALUES
+		('m2','ses1',0,'reasoning',NULL,1100,1101,'{"type":"reasoning","text":"scratch","time":{"created":1100,"completed":1101}}'),
+		('m2','ses1',1,'text',NULL,1102,1103,'{"type":"text","text":"hi there","time":{"created":1102,"completed":1103}}'),
+		('m2','ses1',2,'tool','call_1',1110,1111,'{"type":"tool","id":"call_1","name":"bash","executed":true,"state":{"status":"completed","input":{"command":"ls"},"content":[{"type":"text","text":"error-looking success"}]},"time":{"created":1110,"completed":1111}}'),
+		('m2','ses1',3,'tool','call_2',1115,1116,'{"type":"tool","id":"call_2","name":"bash","executed":false,"state":{"status":"error","input":{"command":"go test ./..."},"error":{"type":"tool.execution","message":"FAIL proj"}},"time":{"created":1115,"completed":1116}}')`,
+	v2DB[4], v2DB[5],
+}
+
+// migratedDB is v2DB after the session_part migration: older rows keep their
+// items inline and must still read.
+var migratedDB = append(append([]string{}, v2DB...), partTable)
+
 func TestListAndRead(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -89,6 +116,8 @@ func TestListAndRead(t *testing.T) {
 	}{
 		{"legacy", legacyDB, ""},
 		{"v2", v2DB, "## Goal\n- design xurl"},
+		{"v2 parts", partsDB, "## Goal\n- design xurl"},
+		{"v2 migrated", migratedDB, "## Goal\n- design xurl"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { testListAndRead(t, tc.db, tc.summary) })
 	}
@@ -146,7 +175,7 @@ func testListAndRead(t *testing.T, stmts []string, summary string) {
 }
 
 func TestQueryFilterAndResolveByID(t *testing.T) {
-	for name, db := range map[string][]string{"legacy": legacyDB, "v2": v2DB} {
+	for name, db := range map[string][]string{"legacy": legacyDB, "v2": v2DB, "v2 parts": partsDB, "v2 migrated": migratedDB} {
 		t.Run(name, func(t *testing.T) { testQueryFilterAndResolveByID(t, db) })
 	}
 }
