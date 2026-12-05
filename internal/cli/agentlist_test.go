@@ -129,7 +129,6 @@ func TestProseNamesEveryAgent(t *testing.T) {
 		session.ProviderDeepSeek: "DeepSeek Harness",
 		session.ProviderGrok:     "Grok Build",
 		session.ProviderGrokBot:  "Grok Bot",
-		session.ProviderKimi:     "Kimi",
 		session.ProviderOpenCode: "OpenCode",
 		session.ProviderPiAgent:  "Pi Agent",
 		session.ProviderZCode:    "ZCode",

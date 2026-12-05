@@ -10,7 +10,7 @@ import (
 // cloud skills and must not acquire a fabricated local installation path.
 var installableProviders = []string{
 	ProviderCodex, ProviderClaude, ProviderAgy, ProviderOpenCode,
-	ProviderPiAgent, ProviderKimi, ProviderCline, ProviderCursor,
+	ProviderPiAgent, ProviderCline, ProviderCursor,
 	ProviderZCode, ProviderDeepSeek, ProviderCopilot, ProviderAmp, ProviderGrok,
 }
 
@@ -45,7 +45,6 @@ func TestResolveRootsDefaults(t *testing.T) {
 		Agy:           filepath.Join(home, ".gemini", "antigravity-cli"),
 		OpenCode:      filepath.Join(home, ".local", "share", "opencode"),
 		PiAgent:       filepath.Join(home, ".pi", "agent"),
-		Kimi:          filepath.Join(home, ".kimi-code"),
 		Cline:         filepath.Join(home, ".cline"),
 		Cursor:        filepath.Join(home, ".cursor"),
 		ZCode:         filepath.Join(home, ".zcode", "cli", "db"),
@@ -70,7 +69,6 @@ func TestResolveRootsOverrides(t *testing.T) {
 		{"CLAUDE_CONFIG_DIR", map[string]string{"CLAUDE_CONFIG_DIR": dir}, func(r Roots) string { return r.Claude }, dir},
 		{"PI_CODING_AGENT_DIR", map[string]string{"PI_CODING_AGENT_DIR": dir}, func(r Roots) string { return r.PiAgent }, dir},
 		{"COPILOT_HOME", map[string]string{"COPILOT_HOME": dir}, func(r Roots) string { return r.Copilot }, dir},
-		{"KIMI_CODE_HOME", map[string]string{"KIMI_CODE_HOME": dir}, func(r Roots) string { return r.Kimi }, dir},
 		{"CLINE_DIR", map[string]string{"CLINE_DIR": dir}, func(r Roots) string { return r.Cline }, dir},
 		{"ZCODE_HOME", map[string]string{"ZCODE_HOME": dir}, func(r Roots) string { return r.ZCode }, dir},
 		{"DSH_HOME", map[string]string{"DSH_HOME": dir}, func(r Roots) string { return r.DeepSeek }, dir},
@@ -96,7 +94,7 @@ func TestResolveRootsAreAbsolute(t *testing.T) {
 	r := ResolveRoots(noEnv, t.TempDir())
 	for name, path := range map[string]string{
 		"Codex": r.Codex, "Claude": r.Claude, "Agy": r.Agy, "OpenCode": r.OpenCode,
-		"PiAgent": r.PiAgent, "Kimi": r.Kimi, "Cline": r.Cline, "Cursor": r.Cursor, "CursorDesktop": r.CursorDesktop, "GrokBot": r.GrokBot,
+		"PiAgent": r.PiAgent, "Cline": r.Cline, "Cursor": r.Cursor, "CursorDesktop": r.CursorDesktop, "GrokBot": r.GrokBot,
 		"ZCode": r.ZCode, "DeepSeek": r.DeepSeek, "Grok": r.Grok,
 	} {
 		if path == "" {

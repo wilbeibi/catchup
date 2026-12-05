@@ -33,7 +33,6 @@ import (
 	"github.com/wilbeibi/catchup/internal/devin"
 	"github.com/wilbeibi/catchup/internal/grok"
 	"github.com/wilbeibi/catchup/internal/grokbot"
-	"github.com/wilbeibi/catchup/internal/kimi"
 	"github.com/wilbeibi/catchup/internal/opencode"
 	"github.com/wilbeibi/catchup/internal/piagent"
 	"github.com/wilbeibi/catchup/internal/render"
@@ -47,7 +46,7 @@ const helpText = `Usage: catchup [agent[/<rank>]] [flags]        read a past ses
        catchup install-skill [agent]
 
 Agents: amp, codex, claude (cc), agy (Antigravity), cline, copilot, cursor, deepseek (dsh),
-grok, grokbot, kimi, opencode, pi-agent, zcode
+grok, grokbot, opencode, pi-agent, zcode
 Omit the agent to use whichever has the newest session here. Bare ` + "`catchup`" + `
 prints that session in full, as Markdown. The flags refine three things:
 which session, how much of it, and as what.
@@ -396,8 +395,6 @@ func selectProvider(name string) (session.Provider, error) {
 		return grokbot.New(), nil
 	case session.ProviderGrok:
 		return grok.New(), nil
-	case session.ProviderKimi:
-		return kimi.New(), nil
 	case session.ProviderOpenCode:
 		return opencode.New(), nil
 	case session.ProviderPiAgent:
@@ -648,18 +645,6 @@ func resolveRank(ctx context.Context, prov session.Provider, name string, roots 
 }
 
 func execFork(ctx context.Context, src session.Source, model string, stdin io.Reader, stdout, stderr io.Writer) error {
-	// Kimi refuses to resume a session from any directory but the one it was
-	// created in (verified against kimi-code 0.26), so catching the mismatch
-	// here gives a plain answer instead of kimi's failed-launch error. The
-	// directory is quoted by hand rather than with %q, which would escape the
-	// backslashes of a Windows path into a command that pastes back wrong.
-	if src.Ref.Provider == session.ProviderKimi {
-		if cwd, err := os.Getwd(); err == nil {
-			if home := src.Metadata["cwd"]; home != "" && !session.SameDir(home, cwd) {
-				return fmt.Errorf("fork kimi: kimi only resumes a session inside its own directory; run: cd \"%s\" && catchup fork kimi --id %s, or seed another agent here with --into", home, src.Ref.SessionID)
-			}
-		}
-	}
 	name, args, err := forkCommand(src, model)
 	if err != nil {
 		return err
@@ -981,13 +966,6 @@ func intoCommand(target, prompt, model string) (string, []string, error) {
 		// The TUI takes its opening prompt as a positional argument (a bare -p
 		// runs headless and exits); options must precede it.
 		return "grok", append(modelArgs("-m", model), prompt), nil
-	case session.ProviderKimi:
-		// Kimi rejects positional arguments and its -p flag is
-		// non-interactive print mode, so there is no way to start an
-		// interactive session with a seed prompt (checked against
-		// kimi-code v0.26.0). Refusing beats launching a headless run
-		// that answers once and exits.
-		return "", nil, fmt.Errorf("--into kimi: kimi cannot start interactive with a seed prompt; fork kimi resumes a kimi session natively")
 	case session.ProviderZCode:
 		// ZCode is an Electron desktop app with no CLI, so there is no
 		// process to launch or argument to inject a seed prompt through.
@@ -1012,11 +990,9 @@ func intoCommand(target, prompt, model string) (string, []string, error) {
 // must be the launched agent's own model name.
 //
 // The flag spellings forkCommand and intoCommand emit are foreign CLIs'
-// surface and can drift; all eight were last checked against the installed
+// surface and can drift; all seven were last checked against the installed
 // CLIs' --help on 2026-07-17 (codex takes -m; agy, claude, opencode, pi,
-// kimi, cline, and cursor-agent take --model). Kimi's short flags churn
-// across releases (-C became -c in 0.26; -r is a hidden alias of -S), so its
-// case emits long forms only.
+// cline, and cursor-agent take --model).
 func modelArgs(flag, model string) []string {
 	if model == "" {
 		return nil
@@ -1061,12 +1037,6 @@ func forkCommand(src session.Source, model string) (string, []string, error) {
 			return "", nil, fmt.Errorf("fork pi-agent: missing session id or path")
 		}
 		return "pi", append([]string{"--fork", target}, modelArgs("--model", model)...), nil
-	case session.ProviderKimi:
-		if src.Ref.SessionID == "" {
-			return "", nil, fmt.Errorf("fork kimi: missing session id")
-		}
-		// Kimi has no fork; --session is its native resume.
-		return "kimi", append([]string{"--session", src.Ref.SessionID}, modelArgs("--model", model)...), nil
 	case session.ProviderCline:
 		if src.Ref.SessionID == "" {
 			return "", nil, fmt.Errorf("fork cline: missing session id")

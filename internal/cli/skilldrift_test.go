@@ -181,7 +181,7 @@ func TestWarnSkillDriftMixedAgents(t *testing.T) {
 		session.ProviderClaude: current,
 		session.ProviderCodex:  stale,
 		session.ProviderCursor: unstamped,
-		session.ProviderKimi:   t.TempDir(), // never installed
+		session.ProviderCline:  t.TempDir(), // never installed
 	}
 
 	var errOut bytes.Buffer
@@ -191,7 +191,7 @@ func TestWarnSkillDriftMixedAgents(t *testing.T) {
 			t.Errorf("warning missing %q: %s", want, errOut.String())
 		}
 	}
-	for _, absent := range []string{"claude", "kimi"} {
+	for _, absent := range []string{"claude", "cline"} {
 		if strings.Contains(errOut.String(), absent) {
 			t.Errorf("warning names %s, which did not drift: %s", absent, errOut.String())
 		}

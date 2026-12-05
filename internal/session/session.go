@@ -28,7 +28,6 @@ const (
 	ProviderAgy      = "agy" // Antigravity CLI
 	ProviderOpenCode = "opencode"
 	ProviderPiAgent  = "pi-agent"
-	ProviderKimi     = "kimi" // Kimi Code CLI
 	ProviderCline    = "cline"
 	ProviderCursor   = "cursor"   // Cursor CLI and desktop IDE
 	ProviderZCode    = "zcode"    // ZCode (Z.ai) desktop agent
@@ -43,7 +42,7 @@ const (
 // by hand and checked against this; machine-read lists build from it.
 var Providers = []string{
 	ProviderAmp, ProviderCodex, ProviderClaude, ProviderAgy, ProviderCline, ProviderCopilot,
-	ProviderCursor, ProviderDeepSeek, ProviderGrok, ProviderGrokBot, ProviderKimi, ProviderOpenCode,
+	ProviderCursor, ProviderDeepSeek, ProviderGrok, ProviderGrokBot, ProviderOpenCode,
 	ProviderPiAgent, ProviderZCode,
 }
 
@@ -107,7 +106,6 @@ type Roots struct {
 	Agy           string
 	OpenCode      string
 	PiAgent       string
-	Kimi          string
 	Cline         string
 	GrokBot       string
 	CursorDesktop string
