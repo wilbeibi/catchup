@@ -8,11 +8,13 @@
 
 </div>
 
-`catchup` is a local-first CLI that hands off session context between AI coding agents. It reads a local session into clean Markdown, and `catchup fork` resumes the work in the same agent or a different one: hand a Claude Code session to Codex, a Cursor session to OpenCode, and so on.
+`catchup` is a local-first CLI for cross-agent session handoff: move a coding session from Claude Code to Codex, Cursor to OpenCode, or any supported agent to another, without re-explaining the job. It reads a local session into clean Markdown, and `catchup fork` resumes the work in the same agent or a different one. Free and open source (MIT). No account, no hosted service.
 
 Reach for it whenever you don't want to explain the whole job again: an agent hits its usage limit, you switch tools mid-task, you pick up older work, or you want a clean record of what happened.
 
 Works with **Claude Code**, **Codex**, **Copilot CLI**, **Cursor**, **Cline**, **Kimi**, **Antigravity**, **OpenCode**, **Pi Agent**, **ZCode**, **Grok Build**, **Grok Bot**, **DeepSeek Harness**, and **Amp**.
+
+Guides: [Continue a Claude Code session in Codex](https://catchup.pages.dev/handoff/claude-to-codex/) · [Keep working after a usage limit](https://catchup.pages.dev/usage-limit/) · [Find and reopen a past session](https://catchup.pages.dev/find-session/) · [Native resume vs. HANDOFF.md vs. cross-agent handoff](https://catchup.pages.dev/compare/)
 
 <div align="center">
 

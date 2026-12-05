@@ -38,3 +38,13 @@ brews:
     homepage: https://catchup.pages.dev
     description: Hand off coding-agent context across Claude Code, Codex, and more
     license: MIT
+
+# Appended to every GitHub release body, after docs/releases/<tag>.md.
+release:
+  footer: |
+    ## Guides
+
+    - [Continue a Claude Code session in Codex](https://catchup.pages.dev/handoff/claude-to-codex/)
+    - [Keep working after a usage limit](https://catchup.pages.dev/usage-limit/)
+    - [Find and reopen a past session](https://catchup.pages.dev/find-session/)
+    - [Native resume vs. HANDOFF.md vs. cross-agent handoff](https://catchup.pages.dev/compare/)
