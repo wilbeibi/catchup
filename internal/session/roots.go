@@ -14,7 +14,6 @@ import (
 //	Agy      : <home>/.gemini/antigravity-cli (Antigravity documents no override)
 //	OpenCode : $XDG_DATA_HOME/opencode else <home>/.local/share/opencode
 //	PiAgent  : $PI_CODING_AGENT_DIR else <home>/.pi/agent
-//	Kimi     : $KIMI_CODE_HOME      else <home>/.kimi-code
 //	Cline    : $CLINE_DIR           else <home>/.cline
 //	Cursor   : $CURSOR_CONFIG_DIR   else $XDG_CONFIG_HOME/cursor else <home>/.cursor
 //	ZCode    : $ZCODE_HOME          else <home>/.zcode/cli/db (the dir holding db.sqlite)
@@ -48,11 +47,6 @@ func ResolveRoots(getenv func(string) string, home string) Roots {
 	piAgent := getenv("PI_CODING_AGENT_DIR")
 	if piAgent == "" {
 		piAgent = filepath.Join(home, ".pi", "agent")
-	}
-
-	kimi := getenv("KIMI_CODE_HOME")
-	if kimi == "" {
-		kimi = filepath.Join(home, ".kimi-code")
 	}
 
 	cline := getenv("CLINE_DIR")
@@ -99,7 +93,7 @@ func ResolveRoots(getenv func(string) string, home string) Roots {
 		grok = filepath.Join(home, ".grok")
 	}
 
-	return Roots{GrokBot: filepath.Join(desktopData(getenv, home), "Grok Bot"), CursorDesktop: filepath.Join(desktopData(getenv, home), "Cursor"), Amp: amp, Codex: codex, Claude: claude, Agy: agy, OpenCode: opencode, PiAgent: piAgent, Kimi: kimi, Cline: cline, Cursor: cursor, ZCode: zcode, DeepSeek: deepseek, Copilot: copilot, Grok: grok}
+	return Roots{GrokBot: filepath.Join(desktopData(getenv, home), "Grok Bot"), CursorDesktop: filepath.Join(desktopData(getenv, home), "Cursor"), Amp: amp, Codex: codex, Claude: claude, Agy: agy, OpenCode: opencode, PiAgent: piAgent, Cline: cline, Cursor: cursor, ZCode: zcode, DeepSeek: deepseek, Copilot: copilot, Grok: grok}
 }
 
 // desktopData follows Electron's per-platform appData directory.
@@ -133,12 +127,10 @@ func desktopData(getenv func(string) string, home string) string {
 //	           flavor-specific)
 //	OpenCode : <home>/.config/opencode/skills  (fixed; not $XDG_DATA_HOME)
 //	PiAgent  : roots.PiAgent/skills            (respects $PI_CODING_AGENT_DIR)
-//	Kimi     : roots.Kimi/skills               (respects $KIMI_CODE_HOME; kimi
-//	           also discovers ~/.agents/skills, but that path is Codex's entry
-//	           — one dir per provider keeps installs and drift checks from
-//	           stamping the same file twice)
 //	Cline    : roots.Cline/skills            (respects $CLINE_DIR; cline also
-//	           discovers ~/.agents/skills — Codex's entry, same reasoning)
+//	           discovers ~/.agents/skills, but that path is Codex's entry —
+//	           one dir per provider keeps installs and drift checks from
+//	           stamping the same file twice)
 //	Cursor   : roots.Cursor/skills           (respects $CURSOR_CONFIG_DIR)
 //	ZCode    : <home>/.agents/skills         (shares Codex's entry: ZCode
 //	           discovers ~/.agents/skills, so the same SKILL.md serves both)
@@ -155,7 +147,6 @@ func ResolveSkillDirs(roots Roots, home string) map[string]string {
 		ProviderAgy:      filepath.Join(home, ".gemini", "config", "skills"),
 		ProviderOpenCode: filepath.Join(home, ".config", "opencode", "skills"),
 		ProviderPiAgent:  filepath.Join(roots.PiAgent, "skills"),
-		ProviderKimi:     filepath.Join(roots.Kimi, "skills"),
 		ProviderCline:    filepath.Join(roots.Cline, "skills"),
 		ProviderCursor:   filepath.Join(roots.Cursor, "skills"),
 		ProviderZCode:    filepath.Join(home, ".agents", "skills"),

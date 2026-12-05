@@ -12,7 +12,7 @@
 
 Reach for it whenever you don't want to explain the whole job again: an agent hits its usage limit, you switch tools mid-task, you pick up older work, or you want a clean record of what happened.
 
-Works with **Claude Code**, **Codex**, **Copilot CLI**, **Cursor**, **Cline**, **Kimi**, **Antigravity**, **OpenCode**, **Pi Agent**, **ZCode**, **Grok Build**, **Grok Bot**, **DeepSeek Harness**, and **Amp**.
+Works with **Claude Code**, **Codex**, **Copilot CLI**, **Cursor**, **Cline**, **Antigravity**, **OpenCode**, **Pi Agent**, **ZCode**, **Grok Build**, **Grok Bot**, **DeepSeek Harness**, and **Amp**.
 
 Guides: [Continue a Claude Code session in Codex](https://catchup.pages.dev/handoff/claude-to-codex/) · [Keep working after a usage limit](https://catchup.pages.dev/usage-limit/) · [Find and reopen a past session](https://catchup.pages.dev/find-session/) · [Native resume vs. HANDOFF.md vs. cross-agent handoff](https://catchup.pages.dev/compare/)
 
@@ -58,7 +58,7 @@ herdr plugin install wilbeibi/herdr-catchup
 
 ## Usage
 
-Agents: `claude` (cc) · `codex` · `copilot` · `cursor` · `cline` · `kimi` · `agy` (Antigravity) · `opencode` · `pi-agent` · `zcode` · `deepseek` (dsh) · `grok` · `grokbot` · `amp`
+Agents: `claude` (cc) · `codex` · `copilot` · `cursor` · `cline` · `agy` (Antigravity) · `opencode` · `pi-agent` · `zcode` · `deepseek` (dsh) · `grok` · `grokbot` · `amp`
 
 `cursor` reads CLI and desktop IDE history. IDE IDs use `ide:<id>` and retain mid-turn user messages and failed commands from the desktop database. Compaction boundaries and API stop events are unavailable. Continue in Cursor IDE, or hand off with `catchup fork cursor --id ide:<id> --into codex`.
 
@@ -96,7 +96,7 @@ catchup <agent> --json                   # render JSON; also --html
 
 Use `fork` to continue with the same agent and keep native session state. Use `fork --into` to start another agent with the transcript, or the same agent with `--last`/`--since-compact`, which restarts it clean on a trimmed transcript when the context is spent but the work isn't. Use read commands when you want old work in a clean context.
 
-Every supported agent can supply a handoff. Amp, Grok Bot, Kimi, ZCode, and DeepSeek Harness cannot be launched as interactive `--into` targets; save the transcript and open it in those tools instead.
+Every supported agent can supply a handoff. Amp, Grok Bot, ZCode, and DeepSeek Harness cannot be launched as interactive `--into` targets; save the transcript and open it in those tools instead.
 
 Select a search result by the ID it lists, with `--id`. Selecting it by rank needs the same `-q` and `--all-dirs`, and shows only the matching exchanges.
 Listings show each session's directory and recorded parent or fork relationship.
