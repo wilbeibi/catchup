@@ -8,7 +8,7 @@
 
 </div>
 
-`catchup` is a local-first CLI that hands off session context between AI coding agents. It reads a local session into clean Markdown, and `catchup fork` resumes the work in the same agent or a different one: hand a Claude Code session to Codex, a Cursor session to OpenCode, and so on.
+`catchup` is a local-first CLI that hands off session context between AI coding agents. It reads a local session into clean Markdown, and `catchup fork` resumes the work in the same agent or a different one: hand a Claude Code session to Codex, a Cursor session to OpenCode, and so on. Free and open source (MIT). No account, no hosted service.
 
 Reach for it whenever you don't want to explain the whole job again: an agent hits its usage limit, you switch tools mid-task, you pick up older work, or you want a clean record of what happened.
 
