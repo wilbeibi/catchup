@@ -1,9 +1,15 @@
 // Package codex implements session.Provider over Codex CLI history: rollout JSONL
-// files under $CODEX_HOME (default ~/.codex).
+// files (plain .jsonl and zstd-compressed .jsonl.zst) under $CODEX_HOME
+// (default ~/.codex).
 //
 // Format reference, source of truth for RolloutLine/RolloutItem and the record
 // payloads — codex-rs/protocol/src/protocol.rs in the Codex repo:
 // https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs
+//
+// Cold rollout compression reference — codex-rs/rollout/src/compression.rs
+// (observed on codex-cli 0.174.0): Codex compresses rollouts idle for 7+ days
+// in place from .jsonl to .jsonl.zst and materializes them back on append; when
+// both coexist during a transition, plain .jsonl takes precedence.
 //
 // Useful records: session_meta.payload.{id,cwd,timestamp,cli_version,
 // model_provider} for metadata; response_item.payload with type=message and
@@ -31,16 +37,22 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/wilbeibi/catchup/internal/session"
 )
@@ -67,7 +79,7 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 		return session.Source{}, fmt.Errorf("codex: no sessions found under %s", roots.Codex)
 	}
 	if id == "" {
-		return readMeta(files[0]) // files are newest-first
+		return readMeta(files[0], nil) // files are newest-first
 	}
 	// The session id is embedded in the rollout filename, so use that as a cheap
 	// prefilter, then confirm against the parsed session_meta.
@@ -88,7 +100,7 @@ func (p *Provider) Read(ctx context.Context, src session.Source) (session.Thread
 	if err != nil {
 		return session.Thread{}, err
 	}
-	t, err := readThread(fileInfo{path: src.Path, mod: info.ModTime()})
+	t, err := readThread(fileInfo{path: src.Path, mod: info.ModTime()}, nil)
 	if err != nil {
 		return t, err
 	}
@@ -110,17 +122,34 @@ type fileInfo struct {
 }
 
 // sessionFiles returns every rollout file under <root>/sessions, newest first.
+// Plain .jsonl wins when its .jsonl.zst sibling is also present.
 func sessionFiles(root string) ([]fileInfo, error) {
 	dir := filepath.Join(root, "sessions")
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	var files []fileInfo
+	seen := map[string]int{} // canonical .jsonl path -> index in files
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+		if err != nil || d.IsDir() {
 			return nil // tolerate unreadable entries; just skip them
 		}
+		plain := strings.TrimSuffix(p, ".zst")
+		if !strings.HasSuffix(plain, ".jsonl") {
+			return nil
+		}
+		compressed := len(plain) != len(p)
+		if i, ok := seen[plain]; ok {
+			if compressed {
+				return nil
+			}
+			if info, e := d.Info(); e == nil {
+				files[i] = fileInfo{path: p, mod: info.ModTime()}
+			}
+			return nil
+		}
 		if info, e := d.Info(); e == nil {
+			seen[plain] = len(files)
 			files = append(files, fileInfo{path: p, mod: info.ModTime()})
 		}
 		return nil
@@ -129,12 +158,25 @@ func sessionFiles(root string) ([]fileInfo, error) {
 	return files, err
 }
 
+func isCompressed(path string) bool {
+	return strings.HasSuffix(path, ".jsonl.zst")
+}
+
 func findByID(files []fileInfo, id string, requireNameHit bool) (session.Source, bool) {
+	var zdec *zstd.Decoder
+	defer func() {
+		if zdec != nil {
+			zdec.Close()
+		}
+	}()
 	for _, fi := range files {
 		if requireNameHit && !strings.Contains(filepath.Base(fi.path), id) {
 			continue
 		}
-		src, err := readMeta(fi)
+		if isCompressed(fi.path) && zdec == nil {
+			zdec, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+		}
+		src, err := readMeta(fi, zdec)
 		if err == nil && src.Ref.SessionID == id {
 			return src, true
 		}
@@ -146,7 +188,8 @@ func findByID(files []fileInfo, id string, requireNameHit bool) (session.Source,
 
 // listSessions walks files newest-first and collects up to limit summaries.
 // When cwd is set, only sessions whose working directory matches exactly are
-// included.
+// included. Keyword searches scan concurrently with a bounded worker pool
+// (matching Codex's own compressed search) while preserving newest-first order.
 func listSessions(root string, opts session.ListOptions) ([]session.Summary, error) {
 	files, err := sessionFiles(root)
 	if err != nil {
@@ -155,40 +198,226 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 	titles := nativeTitles(root)
 	limit := opts.EffectiveLimit()
 	out := make([]session.Summary, 0, limit)
-	for _, fi := range files {
-		if len(out) >= limit {
-			break
-		}
-		if opts.Query != "" || opts.Cwd != "" {
-			raw, err := os.ReadFile(fi.path)
-			if err != nil || !opts.MayMatchCwd(raw) {
-				continue
-			}
-			if !opts.MayMatchQuery(raw) && !mayDeriveMatch(opts.Query) {
-				src, err := readMeta(fi)
-				if err != nil {
-					continue
+
+	var titleHits map[string]bool
+	if opts.Query != "" {
+		for id, title := range titles {
+			if start, _ := session.IndexFold(title, opts.Query); start >= 0 {
+				if titleHits == nil {
+					titleHits = map[string]bool{}
 				}
-				enrich(&src, titles)
-				if !(session.Thread{Source: src}).MatchesTitle(opts.Query) {
-					continue
-				}
+				titleHits[id] = true
 			}
 		}
-		t, err := readThread(fi)
-		if err != nil || !opts.Listable(&t) {
-			continue
+	}
+
+	workers := min(runtime.GOMAXPROCS(0), 4, len(files))
+	if opts.Query != "" && workers > 1 {
+		out = listParallel(files, opts, titles, titleHits, limit, workers)
+	} else {
+		var zdec *zstd.Decoder
+		defer func() {
+			if zdec != nil {
+				zdec.Close()
+			}
+		}()
+		var buf []byte
+		if opts.Query != "" {
+			buf = make([]byte, streamBufSize(opts.Query))
 		}
-		enrich(&t.Source, titles)
-		if !opts.Matches(t) {
-			continue
+		for _, fi := range files {
+			if len(out) >= limit {
+				break
+			}
+			if isCompressed(fi.path) && zdec == nil {
+				zdec, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+			}
+			if sum, ok := evalFile(fi, opts, titles, titleHits, zdec, buf); ok {
+				out = append(out, sum)
+			}
 		}
-		out = append(out, opts.Summarize(t))
 	}
 	for i := range out {
 		out[i].Rank = i + 1
 	}
 	return out, nil
+}
+
+// listParallel evaluates files across workers while delivering matches in
+// original newest-first order and stopping early once limit matches are found.
+func listParallel(files []fileInfo, opts session.ListOptions, titles map[string]string, titleHits map[string]bool, limit, workers int) []session.Summary {
+	type result struct {
+		sum session.Summary
+		ok  bool
+	}
+	type job struct {
+		fi fileInfo
+		ch chan result
+	}
+
+	in := make(chan job, workers*4)
+	ordered := make(chan (<-chan result), workers*4)
+	done := make(chan struct{})
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			zdec, _ := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+			if zdec != nil {
+				defer zdec.Close()
+			}
+			buf := make([]byte, streamBufSize(opts.Query))
+			for j := range in {
+				sum, ok := evalFile(j.fi, opts, titles, titleHits, zdec, buf)
+				j.ch <- result{sum: sum, ok: ok}
+			}
+		}()
+	}
+
+	go func() {
+		defer close(in)
+		defer close(ordered)
+		for _, fi := range files {
+			ch := make(chan result, 1)
+			select {
+			case <-done:
+				return
+			case in <- job{fi: fi, ch: ch}:
+			}
+			select {
+			case <-done:
+				return
+			case ordered <- ch:
+			}
+		}
+	}()
+
+	out := make([]session.Summary, 0, limit)
+	for ch := range ordered {
+		if res := <-ch; res.ok {
+			out = append(out, res.sum)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	close(done)
+	for range ordered {
+	}
+	wg.Wait()
+	return out
+}
+
+func evalFile(fi fileInfo, opts session.ListOptions, titles map[string]string, titleHits map[string]bool, zdec *zstd.Decoder, buf []byte) (session.Summary, bool) {
+	compressed := isCompressed(fi.path)
+	var meta session.Source
+	haveMeta := false
+	if opts.Cwd != "" && compressed {
+		// Decode only the first line (session_meta) so non-matching directories
+		// skip decompressing the rest of cold .jsonl.zst files.
+		var err error
+		meta, err = readMeta(fi, zdec)
+		if err != nil || !opts.MatchesCwd(meta.Metadata["cwd"]) {
+			return session.Summary{}, false
+		}
+		haveMeta = true
+	}
+
+	var t session.Thread
+	if !compressed && (opts.Query != "" || opts.Cwd != "") {
+		raw, err := os.ReadFile(fi.path)
+		if err != nil || !opts.MayMatchCwd(raw) {
+			return session.Summary{}, false
+		}
+		if !opts.MayMatchQuery(raw) && !mayDeriveMatch(opts.Query) {
+			if len(titleHits) == 0 {
+				return session.Summary{}, false
+			}
+			src := parseMeta(fi, bytes.NewReader(raw))
+			if !titleHits[src.Ref.SessionID] {
+				return session.Summary{}, false
+			}
+		}
+		t = parseThread(fi, bytes.NewReader(raw))
+	} else {
+		if compressed && opts.Query != "" && !mayDeriveMatch(opts.Query) {
+			if !streamMayMatchQuery(fi.path, opts, zdec, buf) {
+				if len(titleHits) == 0 {
+					return session.Summary{}, false
+				}
+				if !haveMeta {
+					var err error
+					meta, err = readMeta(fi, zdec)
+					if err != nil {
+						return session.Summary{}, false
+					}
+				}
+				if !titleHits[meta.Ref.SessionID] {
+					return session.Summary{}, false
+				}
+			}
+		}
+		var err error
+		t, err = readThread(fi, zdec)
+		if err != nil {
+			return session.Summary{}, false
+		}
+	}
+
+	if !opts.Listable(&t) {
+		return session.Summary{}, false
+	}
+	enrich(&t.Source, titles)
+	if !opts.Matches(t) {
+		return session.Summary{}, false
+	}
+	return opts.Summarize(t), true
+}
+
+func streamBufSize(query string) int {
+	overlap := max(len(query)-1, 5)
+	return max(64*1024, 2*overlap)
+}
+
+// streamMayMatchQuery scans a .jsonl.zst stream in fixed-size overlapping
+// chunks and returns true on the first chunk that may match opts.Query, keeping
+// memory bounded and stopping early on a hit. Overlap covers both the query
+// length and 6-byte \uXXXX JSON escapes straddling a chunk boundary.
+func streamMayMatchQuery(path string, opts session.ListOptions, zdec *zstd.Decoder, buf []byte) bool {
+	r, closeFn, err := openRollout(path, zdec)
+	if err != nil {
+		return false
+	}
+	defer closeFn()
+
+	overlap := max(len(opts.Query)-1, 5)
+	if len(buf) < overlap+1 {
+		buf = make([]byte, streamBufSize(opts.Query))
+	}
+	carry := 0
+	for {
+		n, rerr := r.Read(buf[carry:])
+		if n > 0 {
+			window := buf[:carry+n]
+			if opts.MayMatchQuery(window) {
+				return true
+			}
+			if len(window) > overlap {
+				copy(buf, window[len(window)-overlap:])
+				carry = overlap
+			} else {
+				carry = len(window)
+			}
+		}
+		if rerr == io.EOF {
+			return false
+		}
+		if rerr != nil {
+			return true // corrupt stream: defer to streaming readThread for prefix recovery
+		}
+	}
 }
 
 // --- parsing ----------------------------------------------------------------
@@ -236,17 +465,53 @@ type codexEvent struct {
 	Text    string `json:"text"`
 }
 
+// openRollout returns an uncompressed JSONL reader for path and a closer.
+// When dec is non-nil it is reused for .jsonl.zst files; otherwise a
+// single-threaded decoder is opened so early stops (readMeta) do not decode
+// ahead in background goroutines.
+func openRollout(path string, dec *zstd.Decoder) (io.Reader, func(), error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !isCompressed(path) {
+		return f, func() { f.Close() }, nil
+	}
+	if dec != nil {
+		if err := dec.Reset(f); err != nil {
+			f.Close()
+			return nil, nil, err
+		}
+		return dec, func() {
+			_ = dec.Reset(nil)
+			f.Close()
+		}, nil
+	}
+	zr, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return zr, func() {
+		zr.Close()
+		f.Close()
+	}, nil
+}
+
 // readMeta reads only the session_meta (first record) and returns a located
 // Source without parsing the timeline.
-func readMeta(fi fileInfo) (session.Source, error) {
-	f, err := os.Open(fi.path)
+func readMeta(fi fileInfo, dec *zstd.Decoder) (session.Source, error) {
+	r, closeFn, err := openRollout(fi.path, dec)
 	if err != nil {
 		return session.Source{}, err
 	}
-	defer f.Close()
+	defer closeFn()
+	return parseMeta(fi, r), nil
+}
 
+func parseMeta(fi fileInfo, r io.Reader) session.Source {
 	src := newSource(fi)
-	dec := json.NewDecoder(f)
+	dec := json.NewDecoder(r)
 	for dec.More() {
 		var line codexLine
 		if dec.Decode(&line) != nil {
@@ -260,16 +525,19 @@ func readMeta(fi fileInfo) (session.Source, error) {
 			break
 		}
 	}
-	return src, nil
+	return src
 }
 
-func readThread(fi fileInfo) (session.Thread, error) {
-	f, err := os.Open(fi.path)
+func readThread(fi fileInfo, dec *zstd.Decoder) (session.Thread, error) {
+	r, closeFn, err := openRollout(fi.path, dec)
 	if err != nil {
 		return session.Thread{}, err
 	}
-	defer f.Close()
+	defer closeFn()
+	return parseThread(fi, r), nil
+}
 
+func parseThread(fi fileInfo, r io.Reader) session.Thread {
 	src := newSource(fi)
 	var entries, fallback []session.Entry
 	var warnings []string
@@ -277,7 +545,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 	pendingCompactEvents := 0
 	haveMessage := false
 
-	dec := json.NewDecoder(f)
+	dec := json.NewDecoder(r)
 	for dec.More() {
 		var line codexLine
 		if err := dec.Decode(&line); err != nil {
@@ -369,7 +637,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 	if !haveMessage {
 		entries = fallback // older sessions only recorded event_msg messages
 	}
-	return session.Thread{Source: src, Entries: entries, Warnings: unknown.AppendTo(warnings)}, nil
+	return session.Thread{Source: src, Entries: entries, Warnings: unknown.AppendTo(warnings)}
 }
 
 // compaction reads a rollout compaction record: the summary Codex kept, and

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -9,24 +10,43 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/wilbeibi/catchup/internal/session"
 )
 
 // writeRollout creates a rollout file under <root>/sessions/Y/M/D and stamps its
-// modification time so recency ordering is deterministic.
-func writeRollout(t *testing.T, root, name, body string, mod time.Time) {
+// modification time so recency ordering is deterministic. Names ending in .zst
+// are written zstd-compressed, matching Codex's cold rollout format.
+func writeRollout(t *testing.T, root, name, body string, mod time.Time) string {
 	t.Helper()
 	dir := filepath.Join(root, "sessions", "2026", "06", "26")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	data := []byte(body)
+	if strings.HasSuffix(name, ".zst") {
+		var buf bytes.Buffer
+		w, err := zstd.NewWriter(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data = buf.Bytes()
+	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chtimes(path, mod, mod); err != nil {
 		t.Fatal(err)
 	}
+	return path
 }
 
 const rolloutOne = `{"timestamp":"2026-06-26T21:31:46.0Z","type":"session_meta","payload":{"id":"sess-1","cwd":"/home/u/src/proj","cli_version":"0.139.0","model_provider":"openai"}}
@@ -287,5 +307,127 @@ func TestListFindsSynthesizedExitStatus(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Fatalf("listSessions(-q %q) returned %d sessions, want 1", "exit status 1", len(got))
+	}
+}
+
+// Codex compresses rollouts idle for 7+ days in place to .jsonl.zst and prefers
+// plain .jsonl when both coexist during a transition (codex-rs/rollout/src/compression.rs).
+func TestCompressedRollouts(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	zstPath := writeRollout(t, root, "rollout-2026-06-26T21-31-46-sess-1.jsonl.zst", rolloutOne, now.Add(-2*time.Hour))
+	writeRollout(t, root, "rollout-2026-06-26T22-00-00-other.jsonl.zst",
+		`{"type":"session_meta","payload":{"id":"sess-other","cwd":"/home/u/src/other"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"unrelated work"}]}}
+`, now.Add(-time.Hour))
+
+	// Sibling precedence: plain .jsonl wins over .jsonl.zst even if .zst is newer.
+	writeRollout(t, root, "rollout-2026-06-26T23-00-00-sess-dup.jsonl",
+		`{"type":"session_meta","payload":{"id":"sess-dup","cwd":"/home/u/src/dup"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"plain wins"}]}}
+`, now.Add(-10*time.Minute))
+	writeRollout(t, root, "rollout-2026-06-26T23-00-00-sess-dup.jsonl.zst",
+		`{"type":"session_meta","payload":{"id":"sess-dup","cwd":"/home/u/src/dup"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"stale compressed"}]}}
+`, now)
+	// Compression temp files and corrupt .jsonl.zst must not break listing.
+	writeRollout(t, root, "rollout-compress-abc.jsonl.zst.tmp", rolloutOne, now)
+	badPath := filepath.Join(root, "sessions", "2026", "06", "26", "rollout-2026-06-26T20-00-00-bad.jsonl.zst")
+	if err := os.WriteFile(badPath, []byte("not zstd"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a >64KiB compressed rollout so the target phrase straddles the 64KiB
+	// streaming chunk boundary, and a native title whose query appears nowhere
+	// in the compressed body.
+	bigPrefix := `{"type":"session_meta","payload":{"id":"sess-big","cwd":"/home/u/src/big"}}` + "\n" +
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"`
+	pad := strings.Repeat("x", 64*1024-len(bigPrefix)-7) // puts "BOUNDAR" in chunk 1, "Y_NEEDLE" in chunk 2
+	writeRollout(t, root, "rollout-2026-06-26T22-30-00-sess-big.jsonl.zst",
+		bigPrefix+pad+`BOUNDARY_NEEDLE"}]}}`+"\n",
+		now.Add(-30*time.Minute))
+	if err := os.WriteFile(filepath.Join(root, "session_index.jsonl"),
+		[]byte(`{"id":"sess-other","thread_name":"Renamed Cold Thread"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := New()
+	roots := session.Roots{Codex: root}
+	ctx := context.Background()
+
+	// Resolve by ID (filename hit) and Read of .jsonl.zst.
+	src, err := p.Resolve(ctx, roots, "sess-1")
+	if err != nil {
+		t.Fatalf("Resolve(sess-1) error = %v", err)
+	}
+	if src.Path != zstPath || src.Metadata["cwd"] != "/home/u/src/proj" {
+		t.Fatalf("Resolve(sess-1) = %+v, want path %q and cwd /home/u/src/proj", src, zstPath)
+	}
+	th, err := p.Read(ctx, src)
+	if err != nil {
+		t.Fatalf("Read(sess-1) error = %v", err)
+	}
+	if got := th.VisibleText(); !strings.Contains(got, "hello codex") || !strings.Contains(got, "hi human") {
+		t.Fatalf("Read(sess-1) visible text = %q, want hello codex and hi human", got)
+	}
+
+	// Resolve by ID when filename does not contain the full ID (fallback scan).
+	srcOther, err := p.Resolve(ctx, roots, "sess-other")
+	if err != nil || srcOther.Ref.SessionID != "sess-other" {
+		t.Fatalf("Resolve(sess-other) = %+v, %v; want sess-other", srcOther, err)
+	}
+
+	// List: 4 valid sessions in newest-first order (sess-dup once, plain winning; bad + .tmp skipped).
+	all, err := p.List(ctx, roots, session.ListOptions{})
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(all) != 4 {
+		t.Fatalf("List() returned %d sessions, want 4: %+v", len(all), all)
+	}
+	if all[0].Ref.SessionID != "sess-dup" || all[0].Preview != "plain wins" {
+		t.Fatalf("List()[0] = %+v, want sess-dup with plain .jsonl content", all[0])
+	}
+
+	// List filters (Cwd, Query, Cwd+Query, synthesized exit status, chunk-boundary
+	// straddle, native title) must match .jsonl.zst.
+	cases := []struct {
+		name   string
+		opts   session.ListOptions
+		wantID string
+	}{
+		{"cwd", session.ListOptions{Cwd: "/home/u/src/proj"}, "sess-1"},
+		{"query", session.ListOptions{Query: "hello codex"}, "sess-1"},
+		{"cwd+query", session.ListOptions{Cwd: "/home/u/src/proj", Query: "hi human"}, "sess-1"},
+		{"synthesized", session.ListOptions{Query: "exit status 1"}, "sess-1"},
+		{"chunk-boundary", session.ListOptions{Query: "BOUNDARY_NEEDLE"}, "sess-big"},
+		{"native-title", session.ListOptions{Query: "Renamed Cold"}, "sess-other"},
+	}
+	for _, tc := range cases {
+		got, err := p.List(ctx, roots, tc.opts)
+		if err != nil {
+			t.Fatalf("List(%s) error = %v", tc.name, err)
+		}
+		if len(got) != 1 || got[0].Ref.SessionID != tc.wantID {
+			t.Errorf("List(%s) = %+v, want single match %q", tc.name, got, tc.wantID)
+		}
+	}
+
+	// Parallel query search preserves newest-first order and honors Limit.
+	ordered, err := p.List(ctx, roots, session.ListOptions{Query: "e", Limit: 2})
+	if err != nil {
+		t.Fatalf("List(ordered) error = %v", err)
+	}
+	if len(ordered) != 2 || ordered[0].Ref.SessionID != "sess-big" || ordered[1].Ref.SessionID != "sess-other" {
+		t.Errorf("List(query=%q, limit=2) = %+v, want [sess-big, sess-other]", "e", ordered)
+	}
+
+	// Reading a corrupt .jsonl.zst surfaces a warning rather than failing silently.
+	badThread, err := p.Read(ctx, session.Source{Path: badPath})
+	if err != nil {
+		t.Fatalf("Read(corrupt zst) error = %v", err)
+	}
+	if len(badThread.Warnings) == 0 {
+		t.Errorf("Read(corrupt zst) warnings = empty, want read-stop warning")
 	}
 }

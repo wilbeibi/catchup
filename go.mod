@@ -6,7 +6,7 @@ go 1.26.0
 // `go build` cross-compiles to every platform the release targets. Each is here
 // because the standard library has no answer, not for convenience.
 require (
-	// zstd reader for DeepSeek's compressed transcripts.
+	// zstd reader for Codex and DeepSeek compressed transcripts.
 	github.com/klauspost/compress v1.20.5
 	// Display width, so a CJK title lines a listing column up and truncates
 	// without splitting a rune (internal/render, internal/cli).
