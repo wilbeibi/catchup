@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/mattn/go-runewidth"
 	"github.com/wilbeibi/catchup/internal/agy"
@@ -945,7 +946,7 @@ func intoCommand(target, prompt, model string) (string, []string, error) {
 	case session.ProviderClaude:
 		return "claude", append(modelArgs("--model", model), prompt), nil
 	case session.ProviderAgy:
-		return "agy", append(modelArgs("--model", model), "-i", prompt), nil
+		return "agy", append(modelArgs("--model", model), "-i", quoteSlashCommands(prompt)), nil
 	case session.ProviderOpenCode:
 		return "opencode", append(modelArgs("--model", model), "--prompt", prompt), nil
 	case session.ProviderPiAgent:
@@ -998,6 +999,33 @@ func modelArgs(flag, model string) []string {
 		return nil
 	}
 	return []string{flag, model}
+}
+
+// quoteSlashCommands keeps agy from running slash commands quoted in a seed.
+// agy expands a known command anywhere in its opening prompt, so a past
+// "/goal" in a transcript would put the new session into goal mode. A word
+// joiner after the slash keeps the word inert, and agy strips it before the
+// model reads the prompt. A word with a second slash is a path and is left
+// alone.
+func quoteSlashCommands(s string) string {
+	var b strings.Builder
+	prev, last := ' ', 0
+	for i, r := range s {
+		if r == '/' && unicode.IsSpace(prev) {
+			word := s[i+1:]
+			if n := strings.IndexFunc(word, unicode.IsSpace); n >= 0 {
+				word = word[:n]
+			}
+			if word != "" && !strings.Contains(word, "/") {
+				b.WriteString(s[last : i+1])
+				b.WriteRune('\u2060')
+				last = i + 1
+			}
+		}
+		prev = r
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // forkCommand maps a source session to its agent's native resume/fork

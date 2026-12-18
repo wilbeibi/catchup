@@ -1076,6 +1076,29 @@ func TestIntoCommandModelPlacement(t *testing.T) {
 	}
 }
 
+// agy 1.6.0 entered goal mode from a "/goal" quoted mid-transcript in a seed,
+// and stayed inert with a word joiner after the slash. The joiner goes after
+// every slash that starts a word, but not into paths or tags.
+func TestIntoCommandAgyQuotesSlashCommands(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{"/goal ship it", "/\u2060goal ship it"},
+		{"I tried /goal for this", "I tried /\u2060goal for this"},
+		{"done\n/goal", "done\n/\u2060goal"},
+		{"/goal /boost", "/\u2060goal /\u2060boost"},
+		{"use /goal, then stop", "use /\u2060goal, then stop"},
+		{"edit /tmp/x and a/b", "edit /tmp/x and a/b"},
+		{"<command-name>/goal</command-name>", "<command-name>/goal</command-name>"},
+	} {
+		_, args, err := intoCommand(session.ProviderAgy, tt.in, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := args[len(args)-1]; got != tt.want {
+			t.Errorf("agy prompt for %q = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 // codexPairRoot writes two codex sessions sharing one working directory —
 // sess-parser is newer, so it is rank 1 — letting the fork selector tests
 // prove which session a rank, query, or id picks.
