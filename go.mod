@@ -1,6 +1,6 @@
 module github.com/wilbeibi/catchup
 
-go 1.26.0
+go 1.27.0
 
 // Four direct dependencies, all pure Go: catchup builds without cgo, so one
 // `go build` cross-compiles to every platform the release targets. Each is here
