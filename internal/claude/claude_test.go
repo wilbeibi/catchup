@@ -135,17 +135,18 @@ func TestCwdIsWhereTheSessionStarted(t *testing.T) {
 // The harness files records of its own under role user: a background task's
 // report, what a local command printed, reminders. The first three records
 // keep the shape Claude Code 2.1.352 writes for a local command such as /model
-// (caveat, command, output; seen from 2.1.219); the rest are synthetic. The
-// ones that keep their text are the reason the rule is a name list rather than
-// "starts with a tag" — and why a slash command with no caveat before it and a
-// ! bash line, which ask for something, stay on the timeline.
+// (caveat, command, output; seen from 2.1.219), and /review the shape of a
+// command that sends a prompt (command, then its isMeta expansion; 2.1.346).
+// The rest are synthetic. The ones that keep their text are the reason the rule
+// is a name list rather than "starts with a tag" — and why a slash command that
+// sends a prompt and a ! bash line, which ask for something, stay on the timeline.
 const harnessTranscript = `{"type":"user","isMeta":true,"sessionId":"sess-h","cwd":"/home/u/src/catchup","timestamp":"2026-06-26T09:59:30Z","message":{"role":"user","content":"<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It's recorded here as context for later messages.</local-command-caveat>"}}
 {"type":"user","sessionId":"sess-h","cwd":"/home/u/src/catchup","timestamp":"2026-06-26T09:59:40Z","message":{"role":"user","content":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>"}}
 {"type":"user","sessionId":"sess-h","cwd":"/home/u/src/catchup","timestamp":"2026-06-26T09:59:50Z","message":{"role":"user","content":"<local-command-stdout>Set model to Opus</local-command-stdout>"}}
 {"type":"user","sessionId":"sess-h","cwd":"/home/u/src/catchup","timestamp":"2026-06-26T10:00:00Z","message":{"role":"user","content":"land the parser fix"}}
 {"type":"user","sessionId":"sess-h","timestamp":"2026-06-26T10:00:10Z","message":{"role":"user","content":"<task-notification><task-id>t1</task-id><status>completed</status><result>the agent reported back</result></task-notification>"}}
-{"type":"user","sessionId":"sess-h","timestamp":"2026-06-26T10:00:20Z","message":{"role":"user","content":"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>the parser branch</command-args>"}}
-{"type":"user","sessionId":"sess-h","timestamp":"2026-06-26T10:00:30Z","message":{"role":"user","content":"<local-command-stdout>branch is clean</local-command-stdout>"}}
+{"type":"user","sessionId":"sess-h","timestamp":"2026-06-26T10:00:20Z","message":{"role":"user","content":"<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the parser branch</command-args>"}}
+{"type":"user","isMeta":true,"sessionId":"sess-h","timestamp":"2026-06-26T10:00:30Z","message":{"role":"user","content":[{"type":"text","text":"Review the parser branch and report what is wrong with it."}]}}
 {"type":"user","sessionId":"sess-h","timestamp":"2026-06-26T10:00:40Z","message":{"role":"user","content":"<bash-input>ls internal</bash-input>"}}
 {"type":"user","sessionId":"sess-h","timestamp":"2026-06-26T10:00:50Z","message":{"role":"user","content":"<bash-stdout>claude\nsession</bash-stdout><bash-stderr></bash-stderr>"}}
 {"type":"user","sessionId":"sess-h","timestamp":"2026-06-26T10:01:00Z","message":{"role":"user","content":"\n\n  <SYSTEM-REMINDER>mind the budget</SYSTEM-REMINDER>"}}
@@ -175,9 +176,9 @@ func TestHarnessWrittenUserRecordsDropped(t *testing.T) {
 	}
 	want := []string{
 		"land the parser fix",
-		// A slash command with no caveat before it and a ! bash line ask for
-		// something: the args and the command are the request, so both stay.
-		"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>the parser branch</command-args>",
+		// A slash command that sends a prompt and a ! bash line ask for
+		// something: the command and its args are the request, so both stay.
+		"<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the parser branch</command-args>",
 		"<bash-input>ls internal</bash-input>",
 		"<bash-stdout>claude\nsession</bash-stdout><bash-stderr></bash-stderr>",
 		// A wrapper that never closes is not the harness's spelling: kept.
