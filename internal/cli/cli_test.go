@@ -493,6 +493,15 @@ func TestLastTurns(t *testing.T) {
 	if got := lastTurns(thread, 2); len(got.Entries) != len(thread.Entries) {
 		t.Errorf("--last 2 kept %d entries, want all %d", len(got.Entries), len(thread.Entries))
 	}
+
+	// A fork seed puts back the opening request the trim cut off, and only then.
+	got, opened := withOpening(thread, lastTurns(thread, 1))
+	if want := []string{"q1", "q2", "FAIL", "a2a", "a2b"}; !opened || len(got.Entries) != len(want) || got.Entries[0].Text != "q1" {
+		t.Errorf("withOpening(--last 1) = %d entries starting %q (opened %v), want %v", len(got.Entries), got.Entries[0].Text, opened, want)
+	}
+	if got, opened := withOpening(thread, lastTurns(thread, 2)); opened || len(got.Entries) != len(thread.Entries) {
+		t.Errorf("withOpening(--last 2) = %d entries (opened %v), want the untrimmed thread unchanged", len(got.Entries), opened)
+	}
 }
 
 // TestClampEntriesBoundsFailures covers the two fields a failure carries: a
