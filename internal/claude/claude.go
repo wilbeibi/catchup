@@ -233,6 +233,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 	var warnings []string
 	var unknown session.UnknownTypes
 	calls := map[string]toolCall{} // tool_use id → call, until its result arrives
+	caveat := false                // the record before was a local command's caveat
 
 	dec := json.NewDecoder(f)
 	for dec.More() {
@@ -284,6 +285,12 @@ func readThread(fi fileInfo) (session.Thread, error) {
 			}
 		}
 		text := joinText(blocks, line.Message.Content)
+		// Claude Code files a local command — /model, /clear — as a caveat record
+		// and then the command. The command changed the session rather than asked
+		// the agent anything, so it is not a turn either.
+		tag, _ := openTag(strings.TrimSpace(text))
+		local := caveat && tag == "command-name"
+		caveat = tag == "local-command-caveat"
 		if line.IsApiErrorMessage {
 			reason := line.Error
 			if reason == "" {
@@ -307,8 +314,8 @@ func readThread(fi fileInfo) (session.Thread, error) {
 		if role == "" {
 			continue
 		}
-		if role == session.RoleUser && harnessOnly(text) {
-			continue // a user record the harness wrote itself, not a turn
+		if role == session.RoleUser && (local || harnessOnly(text)) {
+			continue // a user record the harness wrote itself, or a local command
 		}
 		if called < 0 {
 			called = len(entries)
@@ -395,9 +402,9 @@ func joinText(blocks []claudeBlock, raw json.RawMessage) string {
 // harnessWrappers are the XML wrappers Claude Code writes into type:"user"
 // records that are neither the user's words nor the user's act: a background
 // task's report, what a local command printed, its caveat, and an injected
-// reminder. The wrappers that record something the user did — the
-// slash-command trio, a ! bash line — stay on the timeline, however noisy,
-// because their text is the request.
+// reminder. A ! bash line and a slash command that sends a prompt stay on the
+// timeline, however noisy, because their text is the request. A local command
+// is dropped in readThread by the caveat filed just before it.
 //
 // Only these names, and only spelled in full: markup a user pasted (<div>,
 // <my-element>) is a turn they meant to send, and <system-reminder-notes> is
