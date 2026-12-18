@@ -545,10 +545,15 @@ func parseThread(fi fileInfo, r io.Reader) session.Thread {
 	pendingCompactEvents := 0
 	haveMessage := false
 
+	// Decode to io.EOF rather than loop on More: the encoding/json of Go 1.26
+	// returns false from More on a read error, such as a corrupt .zst, so the
+	// failure would pass for a clean end of input.
 	dec := json.NewDecoder(r)
-	for dec.More() {
+	for {
 		var line codexLine
-		if err := dec.Decode(&line); err != nil {
+		if err := dec.Decode(&line); err == io.EOF {
+			break
+		} else if err != nil {
 			warnings = append(warnings, session.ReadStopWarning(err))
 			break
 		}
