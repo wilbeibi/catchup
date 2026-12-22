@@ -104,13 +104,16 @@ Examples:
 Recipes — stdout is the wire format, so pipes and files are the transport:
   catchup claude | rg -C3 "deploy"      search inside a session
   catchup claude --html > session.html  share a session as a page
-  ssh box catchup codex --last 20       read a session from another machine
+  ssh box catchup codex --dir /srv/proj --last 20
+                                        read another machine's session; ssh
+                                        starts in its home, so name the project
   catchup codex --agent > handoff.md    agent context travels by anything — scp,
                                         wormhole, S3, Dropbox, a paste
   catchup fork --into claude --from handoff.md
                                         ...and this is the receiving end: seed
                                         any agent from a file, URL, or stdin
-  ssh box catchup codex --agent | catchup fork --into claude --from -
+  ssh -n box catchup codex --dir /srv/proj --agent |
+    catchup fork --into claude --from -
                                         another machine's session, no file
   git worktree add ../fix && cd ../fix && catchup fork claude --dir ~/src/proj
                                         continue a session without two agents
