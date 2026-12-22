@@ -26,7 +26,7 @@ catchup <agent> --id <id>          # an exact session id; the only safe way to o
 # HAND OFF — suggest the user run these in a terminal
 catchup fork <agent>               # native resume, full state
 catchup fork <agent> --into <other>  # seed a different agent with the transcript
-ssh <host> catchup <agent> --dir <path> --agent --since-compact | catchup fork --into <other> --from -
+ssh -n <host> catchup <agent> --dir <path> --agent --since-compact | catchup fork --into <other> --from -
 ```
 
 Agents: `amp`, `codex`, `claude` (cc), `agy` (Antigravity), `cline`, `copilot`, `cursor`, `deepseek` (dsh), `grok`, `grokbot`, `kimi`, `opencode`, `pi-agent`, `zcode`.
