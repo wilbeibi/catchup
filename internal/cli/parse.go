@@ -35,6 +35,7 @@ type Command struct {
 	Limit        int  // -n N: cap listing rows (defaults to DefaultLimit)
 	Help         bool // --help, -h: print usage and exit
 	Version      bool // --version: print the binary version and exit
+	Skill        bool // --skill: print the embedded agent manual and exit
 }
 
 // Parse turns raw argv (excluding the program name) into a Command. It accepts
@@ -191,6 +192,8 @@ func Parse(args []string) (Command, error) {
 			cmd.Help = true
 		case "--version":
 			cmd.Version = true
+		case "--skill":
+			cmd.Skill = true
 		default:
 			if strings.HasPrefix(tok, "-") && tok != "-" {
 				return cmd, fmt.Errorf("unknown flag %q", tok)
@@ -205,8 +208,8 @@ func Parse(args []string) (Command, error) {
 		}
 	}
 
-	if cmd.Help || cmd.Version {
-		return cmd, nil // skip target validation; neither output involves a provider
+	if cmd.Help || cmd.Version || cmd.Skill {
+		return cmd, nil // skip target validation; none of these involves a provider
 	}
 	if haveTgt {
 		if err := applyTarget(&cmd, target); err != nil {
