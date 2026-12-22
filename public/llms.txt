@@ -26,7 +26,7 @@ Key facts:
 - Native same-agent fork: `catchup fork [agent]` resumes the newest session through that agent's real fork command, preserving native session state where the agent supports it (`codex fork`, `claude --resume --fork-session`, `cursor-agent --resume`, `cline -i --id`, `agy --conversation`, `opencode --session --fork`, `pi --fork`, `grok --resume --fork-session`).
 - Cross-agent fork / fork into another agent: `catchup fork <source-agent> --into <target-agent>` launches the target with the conversation and source-marked failed tool calls, for example `catchup fork claude --into codex` or `catchup fork codex --into claude`.
 - Install: `brew install wilbeibi/tap/catchup`, `curl -fsSL https://catchup.pages.dev/install.sh | sh`, or `go install github.com/wilbeibi/catchup@latest`, then `catchup install-skill`.
-- `install-skill` writes catchup's SKILL.md for every supported agent (or one: `catchup install-skill codex`), so an agent can run it itself to "catch up on the last session".
+- `install-skill` writes a short SKILL.md for every supported agent (or one: `catchup install-skill codex`), so an agent can run it itself to "catch up on the last session". The file points the agent at `catchup --skill`, which prints the manual built into the binary, so the manual matches the installed version.
 
 ## AI agent quickstart
 - Need to recover context from the current directory inside an agent: run `catchup --agent --since-compact` or `catchup <agent> --agent --since-compact`.
@@ -53,7 +53,7 @@ Key facts:
 - [Markdown homepage](https://catchup.pages.dev/index.md): Human-readable overview with install, use cases, and links.
 - [GitHub repository](https://github.com/wilbeibi/catchup): Source code, README, install instructions, and the full command reference.
 - [Go package reference (pkg.go.dev)](https://pkg.go.dev/github.com/wilbeibi/catchup): API and package documentation.
-- [SKILL.md](https://raw.githubusercontent.com/wilbeibi/catchup/main/SKILL.md): The agent skill definition that teaches a coding agent how to invoke catchup.
+- [SKILL.md](https://raw.githubusercontent.com/wilbeibi/catchup/main/SKILL.md): The agent manual that `catchup --skill` prints; it teaches a coding agent how to invoke catchup.
 
 ## Usage
 - Read a session: `catchup <agent>` reads the latest session for that agent in the current directory; bare `catchup` picks whichever agent has the newest session.

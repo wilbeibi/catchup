@@ -54,7 +54,7 @@ catchup install-skill          # install for every supported agent
 catchup install-skill codex    # or for one agent only
 ```
 
-The skill source is at https://raw.githubusercontent.com/wilbeibi/catchup/main/SKILL.md. After installing, restart the agent and ask it to "catch up on the last session".
+The installed file points the agent at `catchup --skill`, which prints the manual built into the binary. The manual's source is at https://raw.githubusercontent.com/wilbeibi/catchup/main/SKILL.md. After installing, restart the agent and ask it to "catch up on the last session".
 
 ## Command reference
 
@@ -176,7 +176,7 @@ Each produces the same clean human output regardless of how the source agent sto
 - [llms.txt](https://catchup.pages.dev/llms.txt): Short AI-readable index.
 - [GitHub repository](https://github.com/wilbeibi/catchup): Source code, README, and issues.
 - [Go package reference](https://pkg.go.dev/github.com/wilbeibi/catchup): Package documentation.
-- [SKILL.md](https://raw.githubusercontent.com/wilbeibi/catchup/main/SKILL.md): Agent skill definition.
+- [SKILL.md](https://raw.githubusercontent.com/wilbeibi/catchup/main/SKILL.md): Agent manual, as printed by `catchup --skill`.
 - [MIT License](https://github.com/wilbeibi/catchup/blob/main/LICENSE): Licensing terms.
 
 ## Cross-project discovery and source limits
