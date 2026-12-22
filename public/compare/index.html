@@ -141,7 +141,8 @@
     <p>The conversation already exists on disk. Rendering it costs nothing:</p>
     <div class="cmd"><span class="p">$</span><span class="t">catchup fork claude --into codex --since-compact</span></div>
     <p>A direct handoff includes the conversation and source-marked failed tool calls. Successful tool activity and reasoning traces stay out, so it is a briefing rather than a raw execution log. Because stdout is the wire format, a clean transcript can also cross machines:</p>
-    <div class="cmd"><span class="p">$</span><span class="t">ssh box catchup codex | catchup fork --into claude --from -</span></div>
+    <div class="cmd"><span class="p">$</span><span class="t">ssh -n box catchup codex --dir /srv/proj | catchup fork --into claude --from -</span></div>
+    <p>ssh starts in the remote home directory, so <code>--dir</code> names the project there.</p>
     <p>The tradeoff is length. A transcript is bigger than a summary you would have written, which is why <code>--since-compact</code> and <code>--last &lt;N&gt;</code> exist.</p>
 
     <h2>Questions</h2>

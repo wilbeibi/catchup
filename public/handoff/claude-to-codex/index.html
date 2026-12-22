@@ -107,8 +107,8 @@
 
     <h2>Crossing machines instead of agents</h2>
     <p>The transcript is just text on stdout, so a file or a pipe is the transport:</p>
-    <div class="cmd"><span class="p">$</span><span class="t">ssh box catchup claude | catchup fork --into codex --from -</span></div>
-    <p><code>--from</code> accepts a file, <code>-</code> for stdin, or an <code>http(s)</code> URL, so the session Claude Code wrote on one machine can seed Codex on another.</p>
+    <div class="cmd"><span class="p">$</span><span class="t">ssh -n box catchup claude --dir /srv/proj | catchup fork --into codex --from -</span></div>
+    <p><code>--from</code> accepts a file, <code>-</code> for stdin, or an <code>http(s)</code> URL, so the session Claude Code wrote on one machine can seed Codex on another. ssh starts in the remote home directory, so <code>--dir</code> names the project there.</p>
 
     <h2>Going the other way, and every other pair</h2>
     <p>The direction is symmetric — swap the two agent names:</p>
