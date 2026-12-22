@@ -87,6 +87,7 @@ OUTPUT — as what (default: Markdown)
 
 Meta: --version (print version; names a newer release when your terminal
       is watching — CATCHUP_NO_UPDATE_CHECK=1 turns that off) · -h, --help
+      --skill (print the manual written for agents)
 
 Examples:
   catchup claude --since-compact       recover a Claude session after compaction
@@ -129,9 +130,8 @@ var runFork forkRunner = execFork
 // session.ResolveCurrent); it lets the default selection target the live
 // session exactly rather than guessing by recency. skillDirs maps a provider
 // name to its global Agent Skills directory (see session.ResolveSkillDirs)
-// and skillMD is the SKILL.md content to install there; install-skill writes
-// them, every other action reads those copies back to warn when one drifts
-// from skillMD. version is the stamped build version that --version reports.
+// and skillMD is the manual --skill prints; install-skill writes a stub that
+// points at it. version is the stamped build version that --version reports.
 func Run(ctx context.Context, args []string, roots session.Roots, current map[string]string, skillDirs map[string]string, skillMD []byte, version, cwd string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd, err := Parse(args)
 	if err != nil {
@@ -148,11 +148,13 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 		return nil
 	}
 
-	// Installed skill copies ship separately from the binary; surface a copy
-	// that reads differently before doing anything else. install-skill itself
-	// is the fix.
+	if cmd.Skill {
+		_, err := stdout.Write(skillMD)
+		return err
+	}
+
 	if cmd.Action != "install-skill" {
-		warnSkillDrift(skillDirs, skillMD, version, stderr)
+		warnFullSkill(skillDirs, stderr)
 	}
 
 	// The directory a launched agent starts in, captured before --dir moves
@@ -201,7 +203,7 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 	}
 
 	if cmd.Action == "install-skill" {
-		return installSkill(cmd.Target.Provider, skillDirs, skillMD, version, stdout)
+		return installSkill(cmd.Target.Provider, skillDirs, skillMD, stdout)
 	}
 
 	// A listing with no agent named spans every agent; the table's handles
@@ -542,12 +544,15 @@ func newestAcross(ctx context.Context, roots session.Roots, cwd string) (session
 	return session.Source{}, fmt.Errorf("no agents available")
 }
 
-// installSkill writes skillMD to "<dir>/catchup/SKILL.md" for one provider, or
+// installSkill writes skillMD's stub to "<dir>/catchup/SKILL.md" for one provider, or
 // for every provider in session.Providers when provider is "". Providers with no
 // entry in skillDirs are skipped rather than erroring, so the closed provider
-// set and the skill-directory set can evolve independently. Each copy is
-// stamped with the build version so later runs can detect drift.
-func installSkill(provider string, skillDirs map[string]string, skillMD []byte, version string, stdout io.Writer) error {
+// set and the skill-directory set can evolve independently.
+func installSkill(provider string, skillDirs map[string]string, skillMD []byte, stdout io.Writer) error {
+	stub, err := skillStub(skillMD)
+	if err != nil {
+		return err
+	}
 	names := session.Providers
 	if provider != "" {
 		if _, err := selectProvider(provider); err != nil {
@@ -573,7 +578,7 @@ func installSkill(provider string, skillDirs map[string]string, skillMD []byte, 
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return fmt.Errorf("install-skill %s: %w", name, err)
 		}
-		if err := os.WriteFile(path, stampSkillVersion(skillMD, version), 0o644); err != nil {
+		if err := os.WriteFile(path, stub, 0o644); err != nil {
 			return fmt.Errorf("install-skill %s: %w", name, err)
 		}
 		fmt.Fprintf(stdout, "installed %s\n", path)

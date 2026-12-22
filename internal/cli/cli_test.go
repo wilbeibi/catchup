@@ -788,12 +788,17 @@ func TestForkCommand(t *testing.T) {
 	}
 }
 
+const (
+	manualLine   = "catchup codex --last 20"
+	skillFixture = "---\nname: catchup\ndescription: when to load it\n---\n\n# catchup\n\n" + manualLine + "\n"
+)
+
 func TestRunInstallSkillProvider(t *testing.T) {
 	dir := t.TempDir()
 	skillDirs := map[string]string{session.ProviderCodex: dir}
 
 	var out, errOut bytes.Buffer
-	if err := Run(context.Background(), []string{"install-skill", "codex"}, session.Roots{}, nil, skillDirs, []byte("# catchup skill\n"), "test", "", nil, &out, &errOut); err != nil {
+	if err := Run(context.Background(), []string{"install-skill", "codex"}, session.Roots{}, nil, skillDirs, []byte(skillFixture), "test", "", nil, &out, &errOut); err != nil {
 		t.Fatalf("Run install-skill error: %v (stderr: %s)", err, errOut.String())
 	}
 
@@ -801,11 +806,46 @@ func TestRunInstallSkillProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SKILL.md not written: %v", err)
 	}
-	if string(got) != "# catchup skill\n" {
-		t.Errorf("SKILL.md content = %q, want %q", got, "# catchup skill\n")
+	if !strings.HasPrefix(string(got), "---\nname: catchup\ndescription: when to load it\n---\n") {
+		t.Errorf("installed SKILL.md lost the frontmatter agents load it by:\n%s", got)
+	}
+	if !strings.Contains(string(got), "`catchup --skill`") || strings.Contains(string(got), manualLine) {
+		t.Errorf("installed SKILL.md must point at --skill and leave the manual out:\n%s", got)
 	}
 	if !strings.Contains(out.String(), filepath.Join(dir, "catchup", "SKILL.md")) {
 		t.Errorf("expected installed path in output, got:\n%s", out.String())
+	}
+}
+
+// A copy install-skill wrote through v1.6.0 holds the whole manual. Its owner
+// hears about it until they reinstall; the stub that replaces it stays quiet.
+func TestRunWarnsOnFullSkillCopy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "catchup", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(skillFixture, "\n---\n\n", "\nversion: 1.6.0\n---\n\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if err := Run(context.Background(), args, codexRoot(t), nil, map[string]string{session.ProviderCodex: dir}, []byte(skillFixture), "v1.7.0", "/home/u/src/proj", nil, &out, &errOut); err != nil {
+			t.Fatalf("Run(%v): %v", args, err)
+		}
+		return out.String(), errOut.String()
+	}
+
+	if _, warn := run("codex", "--list"); !strings.Contains(warn, path) || !strings.Contains(warn, "catchup install-skill") {
+		t.Errorf("full copy: stderr = %q, want it to name %s and the fix", warn, path)
+	}
+	if out, warn := run("--skill"); out != skillFixture || warn != "" {
+		t.Errorf("--skill printed %q with stderr %q, want the manual alone", out, warn)
+	}
+	run("install-skill", "codex")
+	if _, warn := run("codex", "--list"); warn != "" {
+		t.Errorf("after install-skill: stderr = %q, want none", warn)
 	}
 }
 
@@ -821,7 +861,7 @@ func TestRunInstallSkillAllProviders(t *testing.T) {
 	}
 
 	var out, errOut bytes.Buffer
-	if err := Run(context.Background(), []string{"install-skill"}, session.Roots{}, nil, skillDirs, []byte("content"), "test", "", nil, &out, &errOut); err != nil {
+	if err := Run(context.Background(), []string{"install-skill"}, session.Roots{}, nil, skillDirs, []byte(skillFixture), "test", "", nil, &out, &errOut); err != nil {
 		t.Fatalf("Run install-skill error: %v (stderr: %s)", err, errOut.String())
 	}
 
@@ -1857,7 +1897,7 @@ func TestGrokBotUnsupportedActions(t *testing.T) {
 	_, _, forkErr := forkCommand(session.Source{Ref: session.Ref{Provider: "grokbot", SessionID: "bot"}}, "")
 	_, _, intoErr := intoCommand("grokbot", "prompt", "")
 	var out bytes.Buffer
-	installErr := installSkill("grokbot", session.ResolveSkillDirs(session.Roots{}, t.TempDir()), []byte("skill"), "test", &out)
+	installErr := installSkill("grokbot", session.ResolveSkillDirs(session.Roots{}, t.TempDir()), []byte(skillFixture), &out)
 	for _, tc := range []struct {
 		name string
 		err  error
