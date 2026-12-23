@@ -22,12 +22,14 @@ func sqliteURI(path, query string) string {
 // Open opens path for reading. Plain mode=ro comes first because the database
 // runs in WAL mode and a reader must consult the -wal file to see a live
 // session's newest rows — an immutable open would silently serve the last
-// checkpoint instead. immutable=1 remains as the fallback for the one state
+// checkpoint instead. For the same reason it waits out a lock: after a crash the
+// first reader locks the database to recover the -wal, and a second one that gave
+// up at once would fall through to that stale prefix. immutable=1 remains as the fallback for the one state
 // mode=ro cannot open (a crashed writer's orphaned -wal with no -shm, whose
 // recovery needs write access); there the checkpointed prefix is the best
 // available answer.
 func Open(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", sqliteURI(path, "mode=ro"))
+	db, err := sql.Open("sqlite", sqliteURI(path, "mode=ro&_pragma=busy_timeout(3000)"))
 	if err == nil {
 		if err = db.Ping(); err == nil {
 			return db, nil
