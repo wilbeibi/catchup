@@ -36,7 +36,7 @@ func (o ListOptions) MayMatch(raw []byte) bool {
 // one that synthesizes visible text during parsing cannot let these bytes decide
 // the keyword half alone.
 func (o ListOptions) MayMatchCwd(raw []byte) bool {
-	return o.Cwd == "" || mayHaveCwd(raw, o.Cwd)
+	return o.Cwd == "" || mayHaveCwd(raw, o.Cwd) || o.RealCwd != "" && mayHaveCwd(raw, o.RealCwd)
 }
 
 func (o ListOptions) MayMatchQuery(raw []byte) bool {
@@ -54,7 +54,7 @@ func (o ListOptions) Matches(t Thread) bool {
 // filter. Providers whose format exposes the directory without a full parse call
 // this early; Matches applies it again, which is idempotent.
 func (o ListOptions) MatchesCwd(dir string) bool {
-	return o.Cwd == "" || SameDir(dir, o.Cwd)
+	return o.Cwd == "" || SameDir(dir, o.Cwd) || o.RealCwd != "" && SameDir(dir, o.RealCwd)
 }
 
 // MatchesQuery reports whether a thread satisfies the keyword filter: a literal,
