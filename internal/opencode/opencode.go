@@ -20,7 +20,7 @@
 // the migration keep their items inline.
 //
 // In 2.x, user rows and the text items of assistant rows form the timeline, a
-// tool item whose state.status is error becomes a failure entry, and a
+// tool item that failed becomes a failure entry (see toolState), and a
 // completed compaction row becomes a compaction marker carrying its summary.
 // Synthetic and system rows are injected context, not user turns.
 //
@@ -30,8 +30,8 @@
 // part.data.type=text for timeline text; part.data.type=compaction as a
 // compaction marker. Times are epoch milliseconds.
 //
-// A legacy part.type=tool whose state.status is error becomes a failure entry
-// with state.input and state.error. Successful tool parts stay off the timeline.
+// A legacy part.type=tool that failed becomes a failure entry with state.input
+// and state.error or state.output. Successful tool parts stay off the timeline.
 // Ignored by default: other tool states, reasoning, step-start, step-finish,
 // token/cost plumbing, snapshots, patch payloads, and raw file payloads. Child
 // session ids can be read, but catchup does not expand parent/child trees.
@@ -489,17 +489,11 @@ func readThreadV2(ctx context.Context, db *sql.DB, src session.Source) (session.
 func appendAssistant(entries []session.Entry, unknown *session.UnknownTypes, data, parts string, at time.Time) []session.Entry {
 	var m struct {
 		Content []struct {
-			Type  string `json:"type"`
-			Text  string `json:"text"`
-			Name  string `json:"name"`
-			State struct {
-				Status string          `json:"status"`
-				Input  json.RawMessage `json:"input"`
-				Error  struct {
-					Message string `json:"message"`
-				} `json:"error"`
-			} `json:"state"`
-			Time struct {
+			Type  string    `json:"type"`
+			Text  string    `json:"text"`
+			Name  string    `json:"name"`
+			State toolState `json:"state"`
+			Time  struct {
 				Created int64 `json:"created"`
 			} `json:"time"`
 		} `json:"content"`
@@ -524,13 +518,13 @@ func appendAssistant(entries []session.Entry, unknown *session.UnknownTypes, dat
 				text = append(text, c.Text)
 			}
 		case "tool":
-			if c.State.Status == "error" {
+			if failure, ok := c.State.failure(); ok {
 				flush()
 				ts := at
 				if c.Time.Created != 0 {
 					ts = msToTime(c.Time.Created)
 				}
-				entries = append(entries, session.Failure(c.Name, c.State.Input, c.State.Error.Message, ts))
+				entries = append(entries, session.Failure(c.Name, c.State.Input, failure, ts))
 			}
 		case "reasoning":
 			// The model's own scratch work.
@@ -573,23 +567,63 @@ func partText(partData string) string {
 	return p.Text
 }
 
-// toolFailure converts the one OpenCode tool state that belongs on the
-// timeline. The status is structural; error-looking successful output is not
-// classified as a failure.
+// toolState is the state of one tool item. 2.x writes error as an object and the
+// output as content blocks; the legacy schema writes both as strings.
+type toolState struct {
+	Status  string          `json:"status"`
+	Input   json.RawMessage `json:"input"`
+	Error   json.RawMessage `json:"error"`
+	Output  string          `json:"output"`
+	Content []struct {
+		Text string `json:"text"`
+	} `json:"content"`
+	Metadata struct {
+		Exit int `json:"exit"`
+	} `json:"metadata"`
+}
+
+// failure returns the text of a failed tool call. A tool that could not run has
+// status error; a shell command that ran and exited non-zero has status
+// completed, with the code in metadata.exit. Both are structural:
+// error-looking successful output is not a failure.
+func (s toolState) failure() (string, bool) {
+	if s.Status == "error" {
+		var text string
+		if json.Unmarshal(s.Error, &text) == nil {
+			return text, true
+		}
+		var e struct {
+			Message string `json:"message"`
+		}
+		json.Unmarshal(s.Error, &e)
+		return e.Message, true
+	}
+	if s.Metadata.Exit == 0 {
+		return "", false
+	}
+	if s.Output != "" {
+		return s.Output, true
+	}
+	var text []string
+	for _, c := range s.Content {
+		text = append(text, c.Text)
+	}
+	return strings.Join(text, "\n"), true
+}
+
+// toolFailure converts a failed legacy tool part.
 func toolFailure(partData string, at time.Time) (session.Entry, bool) {
 	var p struct {
-		Type  string `json:"type"`
-		Tool  string `json:"tool"`
-		State struct {
-			Status string          `json:"status"`
-			Input  json.RawMessage `json:"input"`
-			Error  string          `json:"error"`
-		} `json:"state"`
+		Type  string    `json:"type"`
+		Tool  string    `json:"tool"`
+		State toolState `json:"state"`
 	}
-	if json.Unmarshal([]byte(partData), &p) != nil || p.Type != "tool" || p.State.Status != "error" {
+	json.Unmarshal([]byte(partData), &p)
+	if p.Type != "tool" {
 		return session.Entry{}, false
 	}
-	return session.Failure(p.Tool, p.State.Input, p.State.Error, at), true
+	text, ok := p.State.failure()
+	return session.Failure(p.Tool, p.State.Input, text, at), ok
 }
 
 // cleanModel reduces the model column (sometimes a JSON object) to a readable

@@ -534,7 +534,7 @@ func readUpdates(src session.Source, stopAfterUser bool) (session.Thread, error)
 			}
 		case "tool_call_update":
 			var tu acpToolUpdate
-			if json.Unmarshal(raw, &tu) != nil || tu.Status != "failed" || tu.ToolCallID == "" || answered[tu.ToolCallID] {
+			if json.Unmarshal(raw, &tu) != nil || tu.Status != "failed" && !commandFailed(tu.RawOutput) || tu.ToolCallID == "" || answered[tu.ToolCallID] {
 				continue
 			}
 			answered[tu.ToolCallID] = true
@@ -650,6 +650,17 @@ func toolFailureText(content, rawOutput json.RawMessage) string {
 		return string(rawOutput)
 	}
 	return "tool call failed"
+}
+
+// commandFailed reports whether a tool result is a shell command that exited
+// non-zero, which Grok still marks completed. Only Bash counts: GrepSearch
+// carries an exit_code too, and its 1 means no match.
+func commandFailed(rawOutput json.RawMessage) bool {
+	var out struct {
+		Type     string `json:"type"`
+		ExitCode int    `json:"exit_code"`
+	}
+	return json.Unmarshal(rawOutput, &out) == nil && out.Type == "Bash" && out.ExitCode != 0
 }
 
 // checkpointSummary reads the compaction summary Grok saved for a seam, so
