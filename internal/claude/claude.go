@@ -160,18 +160,18 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 // --- parsing ----------------------------------------------------------------
 
 type claudeLine struct {
-	Type              string         `json:"type"`
-	SessionID         string         `json:"sessionId"`
-	Cwd               string         `json:"cwd"`
-	GitBranch         string         `json:"gitBranch"`
-	Timestamp         string         `json:"timestamp"`
-	IsMeta            bool           `json:"isMeta"`
-	IsSidechain       bool           `json:"isSidechain"`
-	IsCompactSummary  bool           `json:"isCompactSummary"`
-	IsApiErrorMessage bool           `json:"isApiErrorMessage"`
-	Error             string         `json:"error"`
-	AiTitle           string         `json:"aiTitle"`
-	Message           *claudeMessage `json:"message"`
+	Type              string          `json:"type"`
+	SessionID         string          `json:"sessionId"`
+	Cwd               string          `json:"cwd"`
+	GitBranch         string          `json:"gitBranch"`
+	Timestamp         string          `json:"timestamp"`
+	IsMeta            bool            `json:"isMeta"`
+	IsSidechain       bool            `json:"isSidechain"`
+	IsCompactSummary  bool            `json:"isCompactSummary"`
+	IsApiErrorMessage bool            `json:"isApiErrorMessage"`
+	Error             json.RawMessage `json:"error"` // a string here, an object on system/api_error records
+	AiTitle           string          `json:"aiTitle"`
+	Message           *claudeMessage  `json:"message"`
 }
 
 type claudeMessage struct {
@@ -292,8 +292,8 @@ func readThread(fi fileInfo) (session.Thread, error) {
 		local := caveat && tag == "command-name"
 		caveat = tag == "local-command-caveat"
 		if line.IsApiErrorMessage {
-			reason := line.Error
-			if reason == "" {
+			var reason string
+			if json.Unmarshal(line.Error, &reason) != nil || reason == "" {
 				reason = "api_error"
 			}
 			entries = append(entries, session.Entry{Kind: session.KindStop, Reason: reason, Text: text, Time: ts})
