@@ -372,6 +372,11 @@ func TestRunFindsSessionsThroughASymlink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The resolved spelling is the newest, so a single read has to pick it.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "sess-link.jsonl"), old, old); err != nil {
+		t.Fatal(err)
+	}
 	roots := session.Roots{Claude: root}
 	for _, args := range [][]string{{"claude", "--list", "--json"}, {"--list", "--json"}, {"claude", "--list", "--json", "-q", "hi"}} {
 		out := runWithCwd(t, roots, link, args...)
@@ -379,11 +384,10 @@ func TestRunFindsSessionsThroughASymlink(t *testing.T) {
 			t.Errorf("%v inside the symlink should list both spellings, got:\n%s", args, out)
 		}
 	}
-	if out := runWithCwd(t, roots, link, "claude/1", "--json"); !strings.Contains(out, "sess-") {
-		t.Errorf("rank read inside the symlink got:\n%s", out)
-	}
-	if out := runWithCwd(t, roots, link, "--json"); !strings.Contains(out, "sess-") {
-		t.Errorf("bare read inside the symlink got:\n%s", out)
+	for _, args := range [][]string{{"claude/1", "--json"}, {"--json"}} {
+		if out := runWithCwd(t, roots, link, args...); !strings.Contains(out, "sess-real") {
+			t.Errorf("%v inside the symlink should read sess-real, got:\n%s", args, out)
+		}
 	}
 }
 
