@@ -343,6 +343,54 @@ func TestRunCwdFiltering(t *testing.T) {
 	}
 }
 
+// Agents record the resolved directory while the shell reports the symlink it
+// was entered by, so both spellings have to find the session.
+func TestRunFindsSessionsThroughASymlink(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(home, "real"), filepath.Join(home, "link")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "projects", "proj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for id, cwd := range map[string]string{"sess-real": real, "sess-link": link} {
+		recorded, err := json.Marshal(cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := `{"type":"user","sessionId":"` + id + `","cwd":` + string(recorded) + `,"timestamp":"2026-06-26T10:00:00Z","message":{"role":"user","content":"hi"}}`
+		if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The resolved spelling is the newest, so a single read has to pick it.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "sess-link.jsonl"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	roots := session.Roots{Claude: root}
+	for _, args := range [][]string{{"claude", "--list", "--json"}, {"--list", "--json"}, {"claude", "--list", "--json", "-q", "hi"}} {
+		out := runWithCwd(t, roots, link, args...)
+		if !strings.Contains(out, "sess-real") || !strings.Contains(out, "sess-link") {
+			t.Errorf("%v inside the symlink should list both spellings, got:\n%s", args, out)
+		}
+	}
+	for _, args := range [][]string{{"claude/1", "--json"}, {"--json"}} {
+		if out := runWithCwd(t, roots, link, args...); !strings.Contains(out, "sess-real") {
+			t.Errorf("%v inside the symlink should read sess-real, got:\n%s", args, out)
+		}
+	}
+}
+
 // A session that cd'd away mid-conversation stays selectable where it began,
 // end to end: the listing, the bare read that picks the newest agent in the
 // directory, and the fork source all follow the opening directory.

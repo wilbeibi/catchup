@@ -229,7 +229,7 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 	}
 
 	if cmd.List {
-		opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, Limit: cmd.Limit, Show: cmd.Show}
+		opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: cmd.Limit, Show: cmd.Show}
 		summaries, err := prov.List(ctx, roots, opts)
 		if err != nil {
 			return err
@@ -284,7 +284,7 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 // does in catchup claude --list — so only row order is merged, never the
 // numbering.
 func listAcross(ctx context.Context, roots session.Roots, cmd Command, cwd string, stdout, stderr io.Writer) error {
-	opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, Limit: cmd.Limit, Show: cmd.Show}
+	opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: cmd.Limit, Show: cmd.Show}
 	var merged []session.Summary
 	for _, name := range session.Providers {
 		prov, _ := selectProvider(name) // session.Providers is the closed set selectProvider switches on
@@ -454,7 +454,7 @@ func locateForkSource(ctx context.Context, roots session.Roots, cmd Command, cwd
 
 	t := cmd.Target
 	if t.Query != "" && t.Rank == 0 && t.SessionID == "" {
-		sums, err := prov.List(ctx, roots, session.ListOptions{Query: t.Query, Cwd: cwd, Limit: cmd.Limit, Show: cmd.Show})
+		sums, err := prov.List(ctx, roots, session.ListOptions{Query: t.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: cmd.Limit, Show: cmd.Show})
 		if err != nil {
 			return session.Source{}, false, err
 		}
@@ -595,7 +595,7 @@ func installSkill(provider string, skillDirs map[string]string, skillMD []byte, 
 // first run in the wrong directory ends with a next step instead of a dead
 // end.
 func newestInCwd(ctx context.Context, prov session.Provider, roots session.Roots, name, cwd string) (session.Source, error) {
-	sums, err := prov.List(ctx, roots, session.ListOptions{Cwd: cwd, Limit: 1})
+	sums, err := prov.List(ctx, roots, session.ListOptions{Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: 1})
 	if err != nil {
 		return session.Source{}, err
 	}
@@ -1139,7 +1139,7 @@ func locate(ctx context.Context, prov session.Provider, roots session.Roots, cmd
 	case cmd.Target.SessionID != "":
 		return prov.Resolve(ctx, roots, cmd.Target.SessionID)
 	case cmd.Target.Rank > 0:
-		opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, Show: cmd.Show}
+		opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Show: cmd.Show}
 		return resolveRank(ctx, prov, cmd.Target.Provider, roots, opts, cmd.Target.Rank)
 	case current[cmd.Target.Provider] != "":
 		return prov.Resolve(ctx, roots, current[cmd.Target.Provider])

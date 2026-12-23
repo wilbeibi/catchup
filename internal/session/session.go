@@ -349,10 +349,11 @@ const DefaultListLimit = 20
 // working directory matches exactly; empty means no directory filter. Limit caps
 // the number of rows; zero means DefaultListLimit applies.
 type ListOptions struct {
-	Query string
-	Cwd   string
-	Limit int
-	Show  []string // optional entry kinds a listing keeps; see Thread.Visible
+	Query   string
+	Cwd     string
+	RealCwd string // Cwd with symlinks resolved, when that differs; see ResolveLinks
+	Limit   int
+	Show    []string // optional entry kinds a listing keeps; see Thread.Visible
 }
 
 // EffectiveLimit returns Limit, or DefaultListLimit when Limit is unset.

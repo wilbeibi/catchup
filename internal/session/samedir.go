@@ -23,3 +23,18 @@ func SameDir(a, b string) bool {
 	}
 	return a == b
 }
+
+// ResolveLinks returns dir with its symlinks resolved, or "" when that names
+// nothing new. A shell reports the path it was walked in by, while agents record
+// the resolved one, so a listing run inside a symlink has to match both. Resolved
+// once per listing, which keeps SameDir free of a stat per session.
+func ResolveLinks(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil || real == dir {
+		return ""
+	}
+	return real
+}
