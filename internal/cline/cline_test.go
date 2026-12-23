@@ -25,6 +25,8 @@ const manifestJSON = `{
   "metadata": {"title": "Support cline in catchup"}
 }`
 
+// m3a to m3c are the shapes Cline 3.0.77 writes for a failed command, a failed
+// edit, and a rejected call.
 const messagesJSON = `{
   "version": 1,
   "updated_at": "2026-07-17T15:08:51.755Z",

@@ -58,6 +58,7 @@ var legacyDB = []string{
 
 // v2DB holds the same sessions in OpenCode 2.x tables. Row shapes follow
 // session_message rows written by OpenCode 2.x, with their text replaced.
+// call_3 follows a command that exited non-zero under 1.19.6.
 var v2DB = []string{
 	`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, slug TEXT,
 		directory TEXT, title TEXT, version TEXT, time_created INTEGER, time_updated INTEGER,
@@ -90,7 +91,8 @@ const partTable = `CREATE TABLE session_part (message_id TEXT NOT NULL, session_
 
 // partsDB holds v2DB's sessions as @opencode/cli 2.4.5 writes them: the
 // assistant row keeps "content":[] and each item moves, in the same shape, to a
-// session_part row in ordinal order.
+// session_part row in ordinal order. Real session_part rows carry metadata.exit,
+// but a non-zero one there is assumed, not observed.
 var partsDB = []string{
 	v2DB[0], v2DB[1], partTable, v2DB[2],
 	`INSERT INTO session_message(id,session_id,type,seq,time_created,data) VALUES

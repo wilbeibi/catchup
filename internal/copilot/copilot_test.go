@@ -70,6 +70,7 @@ func ts(t *testing.T, s string) time.Time {
 	return v
 }
 
+// t3 is the shape Copilot CLI 1.0.129 writes when a command exits non-zero.
 func wantEntries(t *testing.T) []session.Entry {
 	return []session.Entry{
 		{Kind: session.KindMessage, Role: session.RoleUser, Text: "support copilot", Time: ts(t, "2026-08-24T15:07:48.023Z")},
