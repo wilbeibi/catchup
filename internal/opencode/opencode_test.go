@@ -45,8 +45,9 @@ var legacyDB = []string{
 	`INSERT INTO message(id,session_id,time_created,data) VALUES ('m2','ses1',1100,'{"role":"assistant"}')`,
 	`INSERT INTO part(id,message_id,session_id,time_created,data) VALUES ('p1','m1','ses1',1000,'{"type":"text","text":"hello opencode"}')`,
 	`INSERT INTO part(id,message_id,session_id,time_created,data) VALUES ('p2','m2','ses1',1100,'{"type":"text","text":"hi there"}')`,
-	`INSERT INTO part(id,message_id,session_id,time_created,data) VALUES ('p3','m2','ses1',1110,'{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"ls"},"output":"error-looking success"}}')`,
+	`INSERT INTO part(id,message_id,session_id,time_created,data) VALUES ('p3','m2','ses1',1110,'{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"ls"},"output":"error-looking success","metadata":{"exit":0}}}')`,
 	`INSERT INTO part(id,message_id,session_id,time_created,data) VALUES ('p3a','m2','ses1',1115,'{"type":"tool","tool":"bash","state":{"status":"error","input":{"command":"go test ./..."},"error":"FAIL proj"}}')`,
+	`INSERT INTO part(id,message_id,session_id,time_created,data) VALUES ('p3b','m2','ses1',1116,'{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"cat gone"},"output":"cat: gone","metadata":{"exit":1}}}')`,
 	`INSERT INTO part(id,message_id,session_id,time_created,data) VALUES ('p4','m2','ses1',1120,'{"type":"compaction"}')`,
 
 	// older session
@@ -57,6 +58,7 @@ var legacyDB = []string{
 
 // v2DB holds the same sessions in OpenCode 2.x tables. Row shapes follow
 // session_message rows written by OpenCode 2.x, with their text replaced.
+// call_3 follows a command that exited non-zero under 1.19.6.
 var v2DB = []string{
 	`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, slug TEXT,
 		directory TEXT, title TEXT, version TEXT, time_created INTEGER, time_updated INTEGER,
@@ -71,8 +73,9 @@ var v2DB = []string{
 		('m2','ses1','assistant',1,1100,'{"agent":"orchestrator","model":{"providerID":"deepseek","id":"v4"},"content":[
 			{"type":"reasoning","text":"scratch","time":{"created":1100,"completed":1101}},
 			{"type":"text","text":"hi there"},
-			{"type":"tool","id":"call_1","name":"bash","state":{"status":"completed","input":{"command":"ls"},"content":[{"type":"text","text":"error-looking success"}]},"time":{"created":1110,"completed":1111}},
-			{"type":"tool","id":"call_2","name":"bash","state":{"status":"error","input":{"command":"go test ./..."},"error":{"type":"tool.execution","message":"FAIL proj"}},"time":{"created":1115,"completed":1116}}
+			{"type":"tool","id":"call_1","name":"bash","state":{"status":"completed","input":{"command":"ls"},"content":[{"type":"text","text":"error-looking success"}],"metadata":{"exit":0}},"time":{"created":1110,"completed":1111}},
+			{"type":"tool","id":"call_2","name":"bash","state":{"status":"error","input":{"command":"go test ./..."},"error":{"type":"tool.execution","message":"FAIL proj"}},"time":{"created":1115,"completed":1116}},
+			{"type":"tool","id":"call_3","name":"bash","state":{"status":"completed","input":{"command":"cat gone"},"content":[{"type":"text","text":"cat: gone"}],"metadata":{"exit":1}},"time":{"created":1116,"completed":1117}}
 		],"finish":"tool-calls","time":{"created":1100}}'),
 		('m3','ses1','synthetic',2,1118,'{"text":"The following tool was executed by the user","time":{"created":1118}}'),
 		('m4','ses1','compaction',3,1120,'{"status":"completed","reason":"manual","summary":"## Goal\n- design xurl","recent":"","time":{"created":1120}}')`,
@@ -88,7 +91,8 @@ const partTable = `CREATE TABLE session_part (message_id TEXT NOT NULL, session_
 
 // partsDB holds v2DB's sessions as @opencode/cli 2.4.5 writes them: the
 // assistant row keeps "content":[] and each item moves, in the same shape, to a
-// session_part row in ordinal order.
+// session_part row in ordinal order. Real session_part rows carry metadata.exit,
+// but a non-zero one there is assumed, not observed.
 var partsDB = []string{
 	v2DB[0], v2DB[1], partTable, v2DB[2],
 	`INSERT INTO session_message(id,session_id,type,seq,time_created,data) VALUES
@@ -100,7 +104,8 @@ var partsDB = []string{
 		('m2','ses1',0,'reasoning',NULL,1100,1101,'{"type":"reasoning","text":"scratch","time":{"created":1100,"completed":1101}}'),
 		('m2','ses1',1,'text',NULL,1102,1103,'{"type":"text","text":"hi there","time":{"created":1102,"completed":1103}}'),
 		('m2','ses1',2,'tool','call_1',1110,1111,'{"type":"tool","id":"call_1","name":"bash","executed":true,"state":{"status":"completed","input":{"command":"ls"},"content":[{"type":"text","text":"error-looking success"}]},"time":{"created":1110,"completed":1111}}'),
-		('m2','ses1',3,'tool','call_2',1115,1116,'{"type":"tool","id":"call_2","name":"bash","executed":false,"state":{"status":"error","input":{"command":"go test ./..."},"error":{"type":"tool.execution","message":"FAIL proj"}},"time":{"created":1115,"completed":1116}}')`,
+		('m2','ses1',3,'tool','call_2',1115,1116,'{"type":"tool","id":"call_2","name":"bash","executed":false,"state":{"status":"error","input":{"command":"go test ./..."},"error":{"type":"tool.execution","message":"FAIL proj"}},"time":{"created":1115,"completed":1116}}'),
+		('m2','ses1',4,'tool','call_3',1116,1117,'{"type":"tool","id":"call_3","name":"bash","executed":true,"state":{"status":"completed","input":{"command":"cat gone"},"content":[{"type":"text","text":"cat: gone"}],"metadata":{"exit":1}},"time":{"created":1116,"completed":1117}}')`,
 	v2DB[4], v2DB[5],
 }
 
@@ -158,6 +163,7 @@ func testListAndRead(t *testing.T, stmts []string, summary string) {
 		{session.KindMessage, session.RoleUser, "hello opencode"},
 		{session.KindMessage, session.RoleAssistant, "hi there"},
 		{session.KindFailure, session.RoleTool, "FAIL proj"},
+		{session.KindFailure, session.RoleTool, "cat: gone"}, // completed, but the command exited 1
 		{session.KindCompact, "", summary},
 	}
 	if len(th.Entries) != len(want) {

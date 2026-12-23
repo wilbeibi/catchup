@@ -29,9 +29,11 @@ const events = `{"type":"session.start","id":"e1","timestamp":"2026-08-24T15:07:
 {"type":"assistant.message","id":"e7","timestamp":"2026-08-24T15:07:49.558Z","data":{"messageId":"m1","model":"claude-haiku-4.5","content":"I will read the log.","toolRequests":[],"turnId":"0"}}
 {"type":"assistant.message","id":"e8","timestamp":"2026-08-24T15:07:50.100Z","data":{"messageId":"m2","model":"claude-haiku-4.5","content":"","toolRequests":[{"toolCallId":"t1","name":"bash","arguments":{"command":"ls"}}],"turnId":"0"}}
 {"type":"tool.execution_start","id":"e9","timestamp":"2026-08-24T15:07:50.200Z","data":{"toolCallId":"t1","toolName":"bash","arguments":{"command":"ls"}}}
-{"type":"tool.execution_complete","id":"e10","timestamp":"2026-08-24T15:07:50.300Z","data":{"toolCallId":"t1","success":true,"result":{"content":"a.txt"}}}
+{"type":"tool.execution_complete","id":"e10","timestamp":"2026-08-24T15:07:50.300Z","data":{"toolCallId":"t1","success":true,"shellExecution":{"exitCode":0},"result":{"content":"a.txt"}}}
 {"type":"tool.execution_start","id":"e10a","timestamp":"2026-08-24T15:07:50.400Z","data":{"toolCallId":"t2","toolName":"bash","arguments":{"command":"go test ./..."}}}
 {"type":"tool.execution_complete","id":"e10b","timestamp":"2026-08-24T15:07:50.900Z","data":{"toolCallId":"t2","success":false,"error":{"message":"Command exited with code 1\nFAIL\tproj"}}}
+{"type":"tool.execution_start","id":"e10c","timestamp":"2026-08-24T15:07:50.910Z","data":{"toolCallId":"t3","toolName":"bash","arguments":{"command":"cat gone"}}}
+{"type":"tool.execution_complete","id":"e10d","timestamp":"2026-08-24T15:07:50.920Z","data":{"toolCallId":"t3","success":true,"shellExecution":{"exitCode":1},"result":{"content":"cat: gone"}}}
 {"type":"subagent.started","id":"e11","timestamp":"2026-08-24T15:07:50.950Z","data":{"toolCallId":"t1","agentName":"explore"}}
 {"type":"user.message","id":"e12","agentId":"agent-7","timestamp":"2026-08-24T15:07:51.000Z","data":{"content":"sub-agent instructions"}}
 {"type":"assistant.message","id":"e13","agentId":"agent-7","timestamp":"2026-08-24T15:07:51.500Z","data":{"messageId":"m9","model":"gpt-5-mini","content":"sub-agent answer"}}
@@ -68,11 +70,13 @@ func ts(t *testing.T, s string) time.Time {
 	return v
 }
 
+// t3 is the shape Copilot CLI 1.0.129 writes when a command exits non-zero.
 func wantEntries(t *testing.T) []session.Entry {
 	return []session.Entry{
 		{Kind: session.KindMessage, Role: session.RoleUser, Text: "support copilot", Time: ts(t, "2026-08-24T15:07:48.023Z")},
 		{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "I will read the log.", Time: ts(t, "2026-08-24T15:07:49.558Z")},
 		session.Failure("bash", json.RawMessage(`{"command":"go test ./..."}`), "Command exited with code 1\nFAIL\tproj", ts(t, "2026-08-24T15:07:50.900Z")),
+		{Kind: "failure", Role: "tool", Tool: "bash", Input: `{"command":"cat gone"}`, Text: "cat: gone", Time: ts(t, "2026-08-24T15:07:50.920Z")},
 		{Kind: session.KindCompact, Text: "The user asked for Copilot support; the log format is settled.", Time: ts(t, "2026-08-24T15:08:00.000Z")},
 		{Kind: session.KindMessage, Role: session.RoleUser, Text: "finish it", Time: ts(t, "2026-08-24T15:08:37.037Z")},
 		{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "done", Time: ts(t, "2026-08-24T15:08:40.397Z")},

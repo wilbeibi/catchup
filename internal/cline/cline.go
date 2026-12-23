@@ -12,13 +12,12 @@
 // Useful shapes: the manifest carries session_id, cwd, provider, model,
 // prompt, metadata.title, and started_at/ended_at; messages are
 // Anthropic-style role user/assistant with string-or-blocks content. Real user
-// input arrives wrapped in a <user_input mode="..."> tag, which is stripped;
-// user messages holding only tool_result blocks fall out naturally because
-// only text blocks reach the timeline. Compaction folds history into a user
-// message with metadata.kind "compaction_summary", whose metadata.summary is
-// the summary text.
+// input arrives wrapped in a <user_input mode="..."> tag, which is stripped. A
+// tool_result block puts only its failures on the timeline. Compaction folds
+// history into a user message with metadata.kind "compaction_summary", whose
+// metadata.summary is the summary text.
 //
-// Ignored by default: thinking and tool_use blocks, tool_result content,
+// Ignored by default: thinking and tool_use blocks, successful tool results,
 // system_prompt, usage metrics, and sibling subagent transcripts.
 package cline
 
@@ -234,6 +233,7 @@ func readThread(src session.Source) (session.Thread, error) {
 	}
 	var entries []session.Entry
 	for _, m := range file.Messages {
+		entries = append(entries, toolFailures(m)...)
 		if e, ok := messageEntry(m); ok {
 			entries = append(entries, e)
 		}
@@ -241,11 +241,15 @@ func readThread(src session.Source) (session.Thread, error) {
 	return session.Thread{Source: src, Entries: entries}, nil
 }
 
-func messageEntry(m clineMessage) (session.Entry, bool) {
-	ts := time.Time{}
-	if m.Ts > 0 {
-		ts = time.UnixMilli(m.Ts)
+func (m clineMessage) time() time.Time {
+	if m.Ts <= 0 {
+		return time.Time{}
 	}
+	return time.UnixMilli(m.Ts)
+}
+
+func messageEntry(m clineMessage) (session.Entry, bool) {
+	ts := m.time()
 	if m.Role == session.RoleUser && m.Metadata != nil && m.Metadata.Kind == "compaction_summary" {
 		text := m.Metadata.Summary
 		if text == "" {
@@ -264,6 +268,51 @@ func messageEntry(m clineMessage) (session.Entry, bool) {
 		return session.Entry{}, false
 	}
 	return session.Entry{Kind: session.KindMessage, Role: m.Role, Text: text, Time: ts}, true
+}
+
+// toolFailures returns the failed tool calls a message reports. A call Cline
+// rejected has is_error. One that ran reports a result per command or file, each
+// with its own success flag: a list, or for editor one object encoded as a string.
+func toolFailures(m clineMessage) []session.Entry {
+	var blocks []struct {
+		Type    string          `json:"type"`
+		Name    string          `json:"name"`
+		Content json.RawMessage `json:"content"`
+		IsError bool            `json:"is_error"`
+	}
+	json.Unmarshal(m.Content, &blocks)
+	var entries []session.Entry
+	for _, b := range blocks {
+		if b.Type != "tool_result" {
+			continue
+		}
+		raw, text := b.Content, ""
+		if json.Unmarshal(raw, &text) == nil {
+			raw = json.RawMessage("[" + text + "]")
+		}
+		if b.IsError {
+			entries = append(entries, session.Failure(b.Name, nil, text, m.time()))
+			continue
+		}
+		var results []struct {
+			Query   json.RawMessage `json:"query"`
+			Result  string          `json:"result"`
+			Error   string          `json:"error"`
+			Success *bool           `json:"success"`
+		}
+		json.Unmarshal(raw, &results)
+		for _, r := range results {
+			if r.Success == nil || *r.Success {
+				continue
+			}
+			out := r.Result
+			if out == "" {
+				out = r.Error
+			}
+			entries = append(entries, session.Failure(b.Name, r.Query, out, m.time()))
+		}
+	}
+	return entries
 }
 
 // unwrapUserInput strips the <user_input> envelope; text without one (older

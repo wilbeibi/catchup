@@ -25,6 +25,8 @@ const manifestJSON = `{
   "metadata": {"title": "Support cline in catchup"}
 }`
 
+// m3a to m3c are the shapes Cline 3.0.77 writes for a failed command, a failed
+// edit, and a rejected call.
 const messagesJSON = `{
   "version": 1,
   "updated_at": "2026-07-17T15:08:51.755Z",
@@ -35,6 +37,9 @@ const messagesJSON = `{
     {"id":"m1","role":"user","content":[{"type":"text","text":"<user_input mode=\"act\">support cline</user_input>"}],"ts":1784300926746},
     {"id":"m2","role":"assistant","content":[{"type":"text","text":"I'll inspect the format."},{"type":"tool_use","id":"c1","name":"editor","input":{"path":"x"}}],"ts":1784300928000},
     {"id":"m3","role":"user","content":[{"type":"tool_result","tool_use_id":"c1","name":"editor","content":"tool output"}],"ts":1784300929000},
+    {"id":"m3a","role":"user","content":[{"type":"tool_result","tool_use_id":"c2","name":"run_commands","content":[{"query":"echo fine","result":"tool output","success":true},{"query":"cat gone","result":"[Command exited with code 1]\n\n[stderr]\ncat: gone","error":"Command exited with code 1","success":false}]}],"ts":1784300929100},
+    {"id":"m3b","role":"user","content":[{"type":"tool_result","tool_use_id":"c3","name":"editor","content":"{\"query\":\"edit:/x\",\"result\":\"\",\"error\":\"text not found\",\"success\":false}"}],"ts":1784300929200},
+    {"id":"m3c","role":"user","content":[{"type":"tool_result","tool_use_id":"c4","name":"submit_and_exit","content":"{\"error\":\"Too small\"}","is_error":true}],"ts":1784300929300},
     {"id":"m4","role":"user","content":"Context summary:\n\nsummary so far","metadata":{"kind":"compaction_summary","summary":"summary so far","tokensBefore":9000},"ts":1784300930000},
     {"id":"m5","role":"user","content":[{"type":"text","text":"<user_input mode=\"act\">finish it</user_input>"}],"ts":1784300931000},
     {"id":"m6","role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"done"}],"ts":1784300932000}
@@ -89,6 +94,9 @@ func TestReadClineSession(t *testing.T) {
 	want := []session.Entry{
 		{Kind: session.KindMessage, Role: session.RoleUser, Text: "support cline"},
 		{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "I'll inspect the format."},
+		{Kind: "failure", Role: "tool", Tool: "run_commands", Input: `"cat gone"`, Text: "[Command exited with code 1]\n\n[stderr]\ncat: gone"},
+		{Kind: "failure", Role: "tool", Tool: "editor", Input: `"edit:/x"`, Text: "text not found"},
+		{Kind: "failure", Role: "tool", Tool: "submit_and_exit", Text: `{"error":"Too small"}`},
 		{Kind: session.KindCompact, Text: "summary so far"},
 		{Kind: session.KindMessage, Role: session.RoleUser, Text: "finish it"},
 		{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "done"},
@@ -98,7 +106,7 @@ func TestReadClineSession(t *testing.T) {
 	}
 	for i, w := range want {
 		g := thread.Entries[i]
-		if g.Kind != w.Kind || g.Role != w.Role || g.Text != w.Text {
+		if g.Kind != w.Kind || g.Role != w.Role || g.Text != w.Text || g.Tool != w.Tool || g.Input != w.Input {
 			t.Errorf("entry %d = %+v, want %+v", i, g, w)
 		}
 	}

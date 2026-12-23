@@ -95,6 +95,10 @@ func TestRead(t *testing.T) {
 		session.Entry{Kind: "message", Role: "user", Text: "also update the docs", Time: at(19)},
 		session.Entry{Kind: "compact", Text: "the compaction summary", Time: at(11)})
 	unknown := `{"params":{"update":{"sessionUpdate":"future_kind"}}}` + "\n"
+	// Both are marked completed (Grok 1.0.116). The command failed; the search found nothing.
+	exits := `{"timestamp":20,"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"grep","status":"completed","content":[{"type":"content","content":{"type":"text","text":"no matches"}}],"rawOutput":{"type":"GrepSearch","exit_code":1,"match_count":0}}}}
+{"timestamp":21,"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"bash","title":"cat gone","status":"completed","content":[{"type":"content","content":{"type":"text","text":"cat: gone"}}],"rawOutput":{"type":"Bash","exit_code":1,"signal":null,"timed_out":false}}}}
+`
 	// The pre-envelope line upstream still reads (storage/mod.rs tests).
 	legacy := `{"sessionId":"s","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"legacy prompt"}}}`
 	for _, tc := range []struct {
@@ -107,6 +111,8 @@ func TestRead(t *testing.T) {
 		{"timestamp fallback", strings.Replace(acpLog, `"agentTimestampMs":1000`, `"unused":1000`, 1), updates, nil},
 		{"duplicate failure", acpLog + lines[7], updates, nil},
 		{"torn updates", acpLog + `{"params":`, updates, []string{"malformed record"}},
+		{"nonzero exit", acpLog + exits, append(slices.Clone(updates),
+			session.Entry{Kind: "failure", Role: "tool", Tool: "cat gone", Text: "cat: gone", Time: at(21)}), nil},
 		{"unknown update", acpLog + unknown, updates, []string{"future_kind"}},
 		{"legacy envelope", legacy, []session.Entry{{Kind: "message", Role: "user", Text: "legacy prompt"}}, nil},
 		{"no transcript", "", nil, nil},

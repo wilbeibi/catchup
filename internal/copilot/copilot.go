@@ -19,14 +19,14 @@
 // text wrapped in injected datetime and system-reminder context, and is not
 // conversation) and assistant/message content, which is empty on the turns
 // that only carry tool requests. A tool.execution_complete with success
-// false is a failure entry, paired through toolCallId with its
-// tool.execution_start for the tool's name and arguments; its text is
-// error.message, or result.content when no error is recorded. Everything
-// else — system.message, the rest of tool.*, assistant.turn_*,
-// session.usage_checkpoint, and the session lifecycle events — is
-// bookkeeping. The schema names over a hundred event types and grows every
-// release, so only an unrecognized name inside the families read here earns a
-// warning; see watchedFamily.
+// false, or with a non-zero shellExecution.exitCode, is a failure entry, paired
+// through toolCallId with its tool.execution_start for the tool's name and
+// arguments; its text is error.message, or result.content when no error is
+// recorded. Everything else — system.message, the rest of tool.*,
+// assistant.turn_*, session.usage_checkpoint, and the session lifecycle
+// events — is bookkeeping. The schema names over a hundred event types and
+// grows every release, so only an unrecognized name inside the families read
+// here earns a warning; see watchedFamily.
 //
 // Sub-agent traffic reuses those same two types and is told apart by the
 // envelope's agentId, which the schema documents as "absent for events from
@@ -283,14 +283,24 @@ type cpToolStart struct {
 	Arguments  json.RawMessage `json:"arguments"`
 }
 
-// success is a pointer so that only an explicit false counts as a failure;
-// result and error stay raw because the schema calls them objects and a
+// success is a pointer so that only an explicit false counts as a failure. It is
+// true for a shell command that ran and exited non-zero, so the code counts too;
+// result, error, and shell stay raw because the schema calls them objects and a
 // mismatch must not cost the event.
 type cpToolComplete struct {
 	ToolCallID string          `json:"toolCallId"`
 	Success    *bool           `json:"success"`
 	Result     json.RawMessage `json:"result"`
 	Error      json.RawMessage `json:"error"`
+	Shell      json.RawMessage `json:"shellExecution"`
+}
+
+// commandFailed reports whether a tool ran a shell command that exited non-zero.
+func (d cpToolComplete) commandFailed() bool {
+	var shell struct {
+		ExitCode int `json:"exitCode"`
+	}
+	return json.Unmarshal(d.Shell, &shell) == nil && shell.ExitCode != 0
 }
 
 // toolCall is what a failure needs from the tool.execution_start it answers.
@@ -376,7 +386,7 @@ func applyEvent(src *session.Source, entries *[]session.Entry, calls map[string]
 		}
 		call := calls[d.ToolCallID]
 		delete(calls, d.ToolCallID)
-		if d.Success == nil || *d.Success {
+		if (d.Success == nil || *d.Success) && !d.commandFailed() {
 			return
 		}
 		text := stringField(d.Error, "message")
