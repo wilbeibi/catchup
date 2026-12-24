@@ -1,6 +1,7 @@
 package session
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -32,9 +33,24 @@ func ResolveLinks(dir string) string {
 	if dir == "" {
 		return ""
 	}
-	real, err := filepath.EvalSymlinks(dir)
+	real, err := filepath.EvalSymlinks(followJunction(dir))
 	if err != nil || real == dir {
 		return ""
 	}
 	return real
+}
+
+// followJunction replaces the innermost Windows junction in dir, an absolute
+// path, with its target. Since Go 1.23 EvalSymlinks leaves a junction as it is,
+// and fails on a path below one, while agents still record the target.
+func followJunction(dir string) string {
+	if runtime.GOOS != "windows" {
+		return dir
+	}
+	for p := dir; p != filepath.Dir(p); p = filepath.Dir(p) {
+		if target, err := os.Readlink(p); err == nil && filepath.IsAbs(target) {
+			return filepath.Join(target, dir[len(p):])
+		}
+	}
+	return dir
 }

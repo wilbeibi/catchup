@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -343,19 +344,31 @@ func TestRunCwdFiltering(t *testing.T) {
 	}
 }
 
-// Agents record the resolved directory while the shell reports the symlink it
+// Agents record the resolved directory while the shell reports the link it
 // was entered by, so both spellings have to find the session.
-func TestRunFindsSessionsThroughASymlink(t *testing.T) {
+func TestRunFindsSessionsThroughALink(t *testing.T) {
+	t.Run("symlink", func(t *testing.T) { testRunThroughLink(t, os.Symlink) })
+	if runtime.GOOS == "windows" {
+		t.Run("junction", func(t *testing.T) {
+			testRunThroughLink(t, func(target, link string) error {
+				return exec.Command("cmd", "/c", "mklink", "/J", link, target).Run()
+			})
+		})
+	}
+}
+
+func testRunThroughLink(t *testing.T, makeLink func(target, link string) error) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	real, link := filepath.Join(home, "real"), filepath.Join(home, "link")
-	if err := os.Mkdir(real, 0o755); err != nil {
+	// The project sits below the link, as a repo does in a linked source tree.
+	real, link := filepath.Join(home, "real", "proj"), filepath.Join(home, "link", "proj")
+	if err := os.MkdirAll(real, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(real, link); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
+	if err := makeLink(filepath.Dir(real), filepath.Dir(link)); err != nil {
+		t.Skipf("link unavailable: %v", err)
 	}
 	root := t.TempDir()
 	dir := filepath.Join(root, "projects", "proj")
@@ -381,12 +394,12 @@ func TestRunFindsSessionsThroughASymlink(t *testing.T) {
 	for _, args := range [][]string{{"claude", "--list", "--json"}, {"--list", "--json"}, {"claude", "--list", "--json", "-q", "hi"}} {
 		out := runWithCwd(t, roots, link, args...)
 		if !strings.Contains(out, "sess-real") || !strings.Contains(out, "sess-link") {
-			t.Errorf("%v inside the symlink should list both spellings, got:\n%s", args, out)
+			t.Errorf("%v inside the link should list both spellings, got:\n%s", args, out)
 		}
 	}
 	for _, args := range [][]string{{"claude/1", "--json"}, {"--json"}} {
 		if out := runWithCwd(t, roots, link, args...); !strings.Contains(out, "sess-real") {
-			t.Errorf("%v inside the symlink should read sess-real, got:\n%s", args, out)
+			t.Errorf("%v inside the link should read sess-real, got:\n%s", args, out)
 		}
 	}
 }
