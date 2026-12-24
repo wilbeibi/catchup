@@ -20,7 +20,7 @@ type Policy struct {
 	Top     string   `json:"top"`
 }
 
-var defaultPolicy = Policy{Cheap: "haiku", Review: []string{"haiku@high"}, Repairs: 2, Top: "opus"}
+var defaultPolicy = Policy{Cheap: "haiku", Review: []string{"haiku@high"}, Repairs: 3, Top: "opus"}
 
 func (p Policy) key() string {
 	b, _ := json.Marshal(p)
@@ -125,7 +125,7 @@ func (r Runner) Do(p Policy) (Outcome, error) {
 		for try := 0; try <= p.Repairs; try++ {
 			what := "work"
 			if try > 0 {
-				what, label = "repair", fmt.Sprintf("%s.repair-%s-%d", "solve-"+p.Cheap+"-"+r.Run, p.key(), try)
+				what, label = "repair", fmt.Sprintf("solve-%s-%s.repair-%s-%d", p.Cheap, r.Run, Policy{Cheap: p.Cheap, Review: p.Review}.key(), try)
 			}
 			a, g, err := r.try(&o, what, label, p.Cheap, feedback, onto)
 			if err != nil {
