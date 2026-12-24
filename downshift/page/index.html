@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Downshift</title>
+<meta name="claude:search" content="Results and hands-on explorer for downshift, a program that gives each coding job to the cheapest model, checks the work and uses the top model only when the check fails. Every bar is a real past job: click one for its request, receipt and code change. Includes a bill calculator, install steps and open questions. White, black and red, like a timetable.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#0a0a0a,#f4f4f4);--red:light-dark(#e4002b,#ff3b58);--grey:light-dark(#d4d4d4,#444);--mute:light-dark(#5c5c5c,#a9a9a9);--field:light-dark(#f3f3f3,#1b1b1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,Helvetica,Arial,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:0 20px 72px}
+header{border-top:10px solid var(--ink);padding-top:18px}
+h1,h2{font-stretch:112%;font-weight:800;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,52px);max-width:21ch}h2{font-size:clamp(24px,3vw,32px);margin-bottom:14px}
+h3{font-size:17px;margin:20px 0 6px}
+p{max-width:68ch;margin:0 0 12px}.mute{color:var(--mute)}.small{font-size:14px}
+section{border-top:3px solid var(--ink);margin-top:52px;padding-top:16px}
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;margin:26px 0 30px}
+.figs b{display:block;font-size:clamp(30px,4.6vw,56px);font-stretch:112%;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.figs span{display:block;margin-top:6px;font-size:14px}.figs .goal{color:var(--mute);margin-top:0}.figs .miss b{color:var(--red)}
+#chart{display:flex;align-items:flex-end;gap:2px;height:270px;border-bottom:2px solid var(--ink);margin-top:8px}
+#chart button{flex:1 1 0;height:100%;padding:0;border:0;background:none;position:relative;cursor:pointer}
+#chart i{position:absolute;bottom:0;left:0;right:0;background:var(--grey)}#chart i+i{background:var(--ink);left:22%;right:22%}
+#chart .up i+i{background:var(--red)}#chart button:hover i:first-child,#chart [aria-pressed=true] i:first-child{background:light-dark(#b3b3b3,#666)}
+#chart [aria-pressed=true]::after{content:"";position:absolute;bottom:-12px;left:50%;translate:-50%;border:6px solid transparent;border-bottom-color:var(--red)}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.key{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:14px;margin:18px 0 0}.key i{display:inline-block;width:14px;height:14px;margin-inline-end:7px;vertical-align:-2px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
+.nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:26px 0 14px}
+button.b,select,input{font:inherit;color:inherit;background:var(--field);border:0;min-height:44px;padding:0 14px;border-radius:0}button.b{cursor:pointer;font-weight:600}
+select{flex:1 1 260px;max-width:100%}input{width:100%}
+.req,pre{background:var(--field);padding:16px;margin:0;overflow:auto;max-height:430px;font-size:14px}
+.req{white-space:pre-wrap;overflow-wrap:anywhere}pre{font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
+pre .a{color:light-dark(#0a6b2c,#7fd49a)}pre .d{color:var(--red)}pre .h{font-weight:700}
+.rc{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15px}.rc td,.rc th{padding:8px 0;border-bottom:1px solid var(--grey);text-align:start;vertical-align:top}.rc td:last-child,.rc th:last-child{text-align:end}
+.rc .sum td{font-weight:800;font-size:19px}
+.verdict{font-weight:800;font-size:19px;margin:0 0 8px}.verdict.no{color:var(--red)}
+label{display:block;font-size:14px;margin:0 0 4px}.calc{display:grid;gap:16px}
+.big{font-size:clamp(34px,5vw,60px);font-stretch:112%;font-weight:800;line-height:1}
+ol.need{padding:0;margin:0;list-style:none;display:grid;gap:18px}ol.need b{display:block;font-size:18px}
+.code{display:flex;gap:10px;align-items:start;margin:8px 0}.code pre{flex:1;padding:12px}
+@media(max-width:760px){.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.pair{grid-template-columns:minmax(0,1fr)}#chart{height:190px;gap:1px}}
+</style></head><body><main>
+<header><h1 id="head">Loading the jobs…</h1><p id="sub" style="margin-top:14px"></p></header>
+<div class="figs" id="figs"></div>
+<div id="chart" role="group" aria-label="Cost of each job. Choose a job to see it."></div>
+<div class="key"><span><i style="background:var(--grey)"></i>Top model alone</span><span><i style="background:var(--ink)"></i>Cheapest model, check passed</span><span><i style="background:var(--red)"></i>Check failed, top model took over</span></div>
+
+<div class="nav"><button class="b" id="prev">Previous</button><button class="b" id="next">Next</button><select id="pick" aria-label="Job"></select></div>
+<div class="pair"><div><p class="verdict" id="verdict"></p><p class="mute small" id="meta"></p><table class="rc" id="rc"></table></div>
+<div><h3 style="margin-top:0">What was asked</h3><div class="req" id="req" tabindex="0"></div></div></div>
+<h3>The change it delivered</h3><pre id="diff" tabindex="0"></pre>
+
+<section><h2>What it would do to your bill</h2><div class="pair"><div class="calc">
+<div><label for="bill">What you pay for coding agents a month, in dollars</label><input id="bill" type="number" min="0" value="250" inputmode="decimal"></div>
+<div><label for="share">Share of that spent on jobs with tests to check them, in percent</label><input id="share" type="number" min="0" max="100" value="85" inputmode="decimal"></div></div>
+<div><div class="big" id="after"></div><p id="calcnote" style="margin-top:10px"></p></div></div></section>
+
+<section><h2>Try it on your own work</h2><div class="pair"><div>
+<p>It runs on your machine with the <code>claude</code> command you already have. The change lands uncommitted in your repository, with a receipt.</p>
+<div class="code"><pre id="c1">git clone -b claude/admiring-fermi-dhrfw9 https://github.com/wilbeibi/catchup downshift-src
+cd downshift-src/downshift && go install .</pre><button class="b" data-copy="c1">Copy</button></div>
+<div class="code"><pre id="c2">cd ~/src/catchup
+downshift run "what you want done"</pre><button class="b" data-copy="c2">Copy</button></div></div>
+<div><p>It works in Go, Rust and Python repositories that have tests, and it needs a clean working tree. One job in ten goes straight to the top model, so your own savings can be measured:</p>
+<div class="code"><pre id="c3">downshift report</pre><button class="b" data-copy="c3">Copy</button></div></div></div></section>
+
+<section><h2>What I need from you</h2><ol class="need" id="need"></ol></section>
+<section><h2>How it was measured, and what is not proven</h2><div class="pair" id="how"></div></section>
+</main><script src="notes.js"></script><script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),usd=n=>'$'+(n<1?n.toFixed(n<.1?3:2):n.toFixed(2)),avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+$('need').innerHTML=NOTES.need.map(n=>`<li><b>${n[0]}</b>${n[1]}</li>`).join('');
+$('how').innerHTML=NOTES.how.map(c=>'<div>'+c.map(p=>`<p>${p}</p>`).join('')+'</div>').join('');
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>navigator.clipboard.writeText($(b.dataset.copy).textContent).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}).catch(()=>{b.textContent='Select it'}));
+fetch('jobs.json').then(r=>r.json()).then(all=>{
+ const J=all.filter(j=>j.set===NOTES.show),n=J.length,topc=j=>avg(j.top.map(t=>t[0])),T=J.filter(j=>j.top.length);
+ const right=J.filter(j=>j.right).length,cost=avg(J.map(j=>j.cost)),passed=J.filter(j=>j.by==='cheap'),wrong=passed.filter(j=>!j.right).length;
+ const tr=T.flatMap(j=>j.top),topRate=tr.filter(t=>t[1]).length/tr.length,topCost=avg(T.map(topc)),save=1-avg(T.map(j=>j.cost))/topCost;
+ $('head').textContent=NOTES.head;$('sub').textContent=NOTES.sub;
+ const pc=x=>(100*x).toFixed(1).replace('.0','')+'%';
+ $('figs').innerHTML=[[pc(save),`cheaper for each job, on the ${T.length} the top model has also done`,'goal 80%',save>=.8],[pc(right/n),'of jobs finished; top model alone '+pc(topRate),'goal within 2 points',right/n>=topRate-.02],[pc(wrong/n),`wrong work passed, ${wrong} of ${n} jobs`,'goal under 2%',wrong/n<.02],[n,NOTES.show==='held'?'held-out real jobs':'older jobs used for tuning','goal 60 held out',NOTES.show==='held'&&n>=60]].map(f=>`<div class="${f[3]?'':'miss'}"><b>${f[0]}</b><span>${f[1]}</span><span class="goal">${f[2]}</span></div>`).join('');
+ const S=[...J].sort((a,b)=>(b.top.length?topc(b):0)-(a.top.length?topc(a):0)),mx=Math.max(...J.map(j=>Math.max(j.cost,j.top.length?topc(j):0)));
+ $('chart').innerHTML=S.map((j,i)=>`<button data-i="${i}" class="${j.by==='top'?'up':''}" aria-pressed="false" aria-label="${esc(j.title)}: ${usd(j.cost)}${j.top.length?', top model alone '+usd(topc(j)):''}" title="${esc(j.title)}"><i style="height:${j.top.length?100*topc(j)/mx:0}%"></i><i style="height:max(3px,${100*j.cost/mx}%)"></i></button>`).join('');
+ $('pick').innerHTML=S.map((j,i)=>`<option value="${i}">${esc(j.repo+': '+j.title)}</option>`).join('');
+ let at=0;
+ const say={right:'passed',corner:'passed, rare cases noted',wrong:'found a mistake',unsure:'gave no answer'};
+ const name={work:'Cheapest model does the job',repair:'Cheapest model tries again','top model':'Top model starts fresh',check:'Independent check'};
+ function show(i){at=(i+S.length)%S.length;const j=S[at];$('pick').value=at;
+  $('chart').querySelectorAll('button').forEach((b,k)=>b.setAttribute('aria-pressed',k===at));
+  $('verdict').textContent=j.right?'Right: every hidden test passed':'Wrong: a hidden test failed';$('verdict').className='verdict'+(j.right?'':' no');
+  $('meta').textContent=`${j.repo} ${j.commit}, ${j.date}. The real change was ${j.lines} lines; ${j.tests} hidden test${j.tests===1?'':'s'} fail without it.`;
+  $('rc').innerHTML='<tr><th>Step</th><th>Result</th><th>Cost</th></tr>'+j.steps.map(s=>`<tr><td>${name[s[0]]||esc(s[0])}<br><span class="mute small">${esc(s[1])}, ${s[4]} s</span></td><td>${say[s[2]]||esc(s[2])}</td><td>${usd(s[3])}</td></tr>`).join('')+`<tr class="sum"><td>Total</td><td></td><td>${usd(j.cost)}</td></tr>`+(j.top.length?`<tr><td class="mute">Top model alone</td><td></td><td class="mute">${usd(topc(j))}</td></tr>`:'');
+  $('req').textContent=j.request;$('req').scrollTop=0;
+  $('diff').innerHTML=j.patch.split('\n').map(l=>`<span class="${/^diff /.test(l)?'h':/^\+/.test(l)?'a':/^-/.test(l)?'d':''}">${esc(l)}</span>`).join('\n');$('diff').scrollTop=0}
+ $('chart').onclick=e=>{const b=e.target.closest('button');b&&show(+b.dataset.i)};$('pick').onchange=e=>show(+e.target.value);$('prev').onclick=()=>show(at-1);$('next').onclick=()=>show(at+1);
+ show(Math.floor(S.length/3));
+ const calc=()=>{const b=Math.max(0,+$('bill').value||0),s=Math.min(100,Math.max(0,+$('share').value||0))/100,a=b*(1-s*save);$('after').textContent='$'+Math.round(a).toLocaleString()+' a month';$('calcnote').textContent=`Down ${pc(s*save)} from $${b.toLocaleString()}. Uses the saving measured here, ${pc(save)} for each checked job, and leaves the rest of your spending as it is.`};
+ $('bill').oninput=$('share').oninput=calc;calc();
+}).catch(e=>{$('head').textContent='The job list did not load';$('sub').textContent='Reload the page to try again. '+e.message});
+}
+</script><script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#bill,#share').forEach(e=>{was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b){e.value=b;for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))}})})</script></body></html>
