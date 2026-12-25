@@ -13,7 +13,8 @@
 // prompt, metadata.title, and started_at/ended_at; messages are
 // Anthropic-style role user/assistant with string-or-blocks content. Real user
 // input arrives wrapped in a <user_input mode="..."> tag, which is stripped. A
-// tool_result block puts only its failures on the timeline. Compaction folds
+// tool_result block puts only its failures on the timeline, and the reply to
+// ask_question as a user turn. Compaction folds
 // history into a user message with metadata.kind "compaction_summary", whose
 // metadata.summary is the summary text.
 //
@@ -232,8 +233,9 @@ func readThread(src session.Source) (session.Thread, error) {
 		return session.Thread{}, fmt.Errorf("cline: malformed transcript: %w", err)
 	}
 	var entries []session.Entry
+	asked := map[string]json.RawMessage{} // ask_question call id → input
 	for _, m := range file.Messages {
-		entries = append(entries, toolFailures(m)...)
+		entries = append(entries, toolEntries(m, asked)...)
 		if e, ok := messageEntry(m); ok {
 			entries = append(entries, e)
 		}
@@ -270,20 +272,31 @@ func messageEntry(m clineMessage) (session.Entry, bool) {
 	return session.Entry{Kind: session.KindMessage, Role: m.Role, Text: text, Time: ts}, true
 }
 
-// toolFailures returns the failed tool calls a message reports. A call Cline
+// toolEntries returns the failed tool calls a message reports, and the user's
+// reply to a question, whose call asked holds from an earlier message. A call Cline
 // rejected has is_error. One that ran reports a result per command or file, each
 // with its own success flag: a list, or for editor one object encoded as a string.
-func toolFailures(m clineMessage) []session.Entry {
+func toolEntries(m clineMessage, asked map[string]json.RawMessage) []session.Entry {
 	var blocks []struct {
-		Type    string          `json:"type"`
-		Name    string          `json:"name"`
-		Content json.RawMessage `json:"content"`
-		IsError bool            `json:"is_error"`
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`    // tool_use
+		Input     json.RawMessage `json:"input"` // tool_use
+		ToolUseID string          `json:"tool_use_id"`
+		Name      string          `json:"name"`
+		Content   json.RawMessage `json:"content"`
+		IsError   bool            `json:"is_error"`
 	}
 	json.Unmarshal(m.Content, &blocks)
 	var entries []session.Entry
 	for _, b := range blocks {
+		if b.Type == "tool_use" && b.Name == "ask_question" {
+			asked[b.ID] = b.Input
+		}
 		if b.Type != "tool_result" {
+			continue
+		}
+		if b.Name == "ask_question" && !b.IsError {
+			entries = append(entries, session.Answer(asked[b.ToolUseID], extractText(b.Content), m.time()))
 			continue
 		}
 		raw, text := b.Content, ""

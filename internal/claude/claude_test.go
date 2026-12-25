@@ -36,6 +36,11 @@ const transcript = `{"type":"ai-title","aiTitle":"Wire up catchup","sessionId":"
 {"type":"user","sessionId":"sess-a","timestamp":"2026-06-26T10:02:10Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":"FAIL\tproj\nexit status 1","is_error":true}]}}
 {"type":"assistant","sessionId":"sess-a","timestamp":"2026-06-26T10:02:20Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu2","name":"Read","input":{"file_path":"/x.go"}}]}}
 {"type":"user","sessionId":"sess-a","timestamp":"2026-06-26T10:02:30Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu2","content":[{"type":"text","text":"tool output"}]}]}}
+{"type":"assistant","sessionId":"sess-a","timestamp":"2026-06-26T10:02:40Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu3","name":"AskUserQuestion","input":{"questions":[{"question":"Which parser?","header":"Parser","options":[{"label":"Streaming"},{"label":"Whole file"}]}]}}]}}
+{"type":"user","sessionId":"sess-a","timestamp":"2026-06-26T10:02:45Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu3","content":"Your questions have been answered: \"Which parser?\"=\"Streaming\". You can now continue with these answers in mind."}]}}
+{"type":"attachment","sessionId":"sess-a","isSidechain":false,"timestamp":"2026-06-26T10:02:50Z","attachment":{"type":"queued_command","prompt":"keep it small","commandMode":"prompt","origin":{"kind":"human"}}}
+{"type":"attachment","sessionId":"sess-a","isSidechain":false,"timestamp":"2026-06-26T10:02:52Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"and add a test"}],"commandMode":"prompt","origin":{"kind":"human"}}}
+{"type":"attachment","sessionId":"sess-a","isSidechain":false,"timestamp":"2026-06-26T10:02:55Z","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a1\">subagent report</agent-message>","commandMode":"prompt","isMeta":true,"origin":{"kind":"peer","from":"a1"}}}
 {"type":"user","sessionId":"sess-a","isCompactSummary":true,"timestamp":"2026-06-26T10:03:00Z","message":{"role":"user","content":"summary so far"}}
 `
 
@@ -66,6 +71,10 @@ func TestReadThread(t *testing.T) {
 		{session.KindToolCall, "", ""},
 		{session.KindFailure, session.RoleTool, "FAIL\tproj\nexit status 1"},
 		{session.KindToolCall, "", ""},
+		{session.KindToolCall, "", ""},
+		{session.KindMessage, session.RoleUser, `Your questions have been answered: "Which parser?"="Streaming". You can now continue with these answers in mind.`},
+		{session.KindMessage, session.RoleUser, "keep it small"}, // typed while the agent worked
+		{session.KindMessage, session.RoleUser, "and add a test"},
 		{session.KindCompact, "", "summary so far"},
 	}
 	if len(th.Entries) != len(want) {
@@ -76,6 +85,16 @@ func TestReadThread(t *testing.T) {
 		if got.Kind != w.kind || got.Role != w.role || got.Text != w.text {
 			t.Errorf("entry %d = %+v, want %v", i, got, w)
 		}
+	}
+	// The reply and the two remarks belong to the exchange the request began.
+	starts := 0
+	for _, e := range th.Entries {
+		if e.StartsTurn() {
+			starts++
+		}
+	}
+	if starts != 1 {
+		t.Errorf("%d entries start a turn, want 1: %+v", starts, th.Entries)
 	}
 	// The call and the failure it met both carry the tool_use's name and input.
 	for _, i := range []int{2, 3} {

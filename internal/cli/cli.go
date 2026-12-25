@@ -1228,7 +1228,7 @@ func turnsAround(t session.Thread, hits []int, context int, query string) sessio
 func turnStarts(entries []session.Entry) []int {
 	var starts []int
 	for i, e := range entries {
-		if i == 0 || (e.Kind == session.KindMessage && e.Role == session.RoleUser) {
+		if i == 0 || e.StartsTurn() {
 			starts = append(starts, i)
 		}
 	}
@@ -1269,16 +1269,16 @@ func nounFor(n int, one, many string) string {
 }
 
 // lastTurns trims a thread to its final n exchanges, preserving the Source. A
-// turn begins at each user message, so this keeps everything from the
-// n-th-from-last user message onward — the user's prompt plus every assistant
-// reply (and any compaction markers) that follow it. With fewer than n user
-// turns, the whole thread is kept. It lives here, not in render, so the
+// turn begins at each user message sent between turns, so this keeps everything
+// from the n-th-from-last of those onward — the user's prompt plus every
+// assistant reply (and any compaction markers) that follow it. With fewer than n
+// user turns, the whole thread is kept. It lives here, not in render, so the
 // renderer stays a pure function of the Thread it is given.
 func lastTurns(t session.Thread, n int) session.Thread {
 	count := 0
 	for i := len(t.Entries) - 1; i >= 0; i-- {
 		e := t.Entries[i]
-		if e.Kind == session.KindMessage && e.Role == session.RoleUser {
+		if e.StartsTurn() {
 			if count++; count == n {
 				t.Entries = t.Entries[i:]
 				return t
@@ -1294,7 +1294,7 @@ func lastTurns(t session.Thread, n int) session.Thread {
 // plain tail, which is what --last promises a reader.
 func withOpening(full, tail session.Thread) (session.Thread, bool) {
 	for _, e := range full.Entries[:len(full.Entries)-len(tail.Entries)] {
-		if e.Kind == session.KindMessage && e.Role == session.RoleUser {
+		if e.StartsTurn() {
 			tail.Entries = append([]session.Entry{e}, tail.Entries...)
 			return tail, true
 		}

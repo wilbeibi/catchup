@@ -329,6 +329,9 @@ func TestReadToolCallsFailuresStopsAndModel(t *testing.T) {
 {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-22T12:00:01Z","model":"gemini-4-neon-high","content":"Checking now.","tool_calls":[{"name":"read_file","args":{"Path":"/tmp/ok.go"}},{"name":"run_command","args":{"CommandLine":"git push --force"}}]}
 {"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-22T12:00:02Z","content":"file contents"}
 {"step_index":3,"source":"MODEL","type":"GENERIC","status":"ERROR","created_at":"2026-11-22T12:00:03Z","content":"Permission prompt timed out"}
+{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-22T12:00:06Z","tool_calls":[{"name":"ask_question","args":{"questions":[{"question":"Push?","options":["Yes","No"]},{"question":"Where to?","options":["origin"]}]}},{"name":"ask_question","args":{"questions":[{"question":"Tag it?","options":["Yes","No"]}]}}]}
+{"step_index":7,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-22T12:00:07Z","content":"Created At: 2026-11-22T12:00:07Z\nCompleted At: 2026-11-22T12:00:09Z\nDuration: 2s\nA1: Yes\nA2: origin"}
+{"step_index":8,"source":"MODEL","type":"GENERIC","status":"CANCELED","created_at":"2026-11-22T12:00:09Z","content":"Created At: 2026-11-22T12:00:09Z\nCompleted At: 2026-11-22T12:00:10Z\nStep was canceled"}
 {"step_index":4,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"DONE","created_at":"2026-11-22T12:00:04Z","error":"The model API is currently overloaded.","error_code":429,"content":""}
 {"step_index":5,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"DONE","created_at":"2026-11-22T12:00:05Z","content":"Error: model output error"}
 `, now)
@@ -355,6 +358,10 @@ func TestReadToolCallsFailuresStopsAndModel(t *testing.T) {
 		{Kind: session.KindFailure, Role: session.RoleTool, Tool: "run_command", Input: `{"CommandLine":"git push --force"}`, Text: "Permission prompt timed out"},
 		{Kind: session.KindStop, Reason: "429", Text: "The model API is currently overloaded."},
 		{Kind: session.KindStop, Reason: "error", Text: "Error: model output error"},
+		{Kind: session.KindToolCall, Tool: "ask_question", Input: `{"questions":[{"question":"Push?","options":["Yes","No"]},{"question":"Where to?","options":["origin"]}]}`},
+		{Kind: session.KindToolCall, Tool: "ask_question", Input: `{"questions":[{"question":"Tag it?","options":["Yes","No"]}]}`},
+		// The log numbers the answers and drops the questions; a canceled one has none.
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "Push?\nWhere to?\nA1: Yes\nA2: origin"},
 	}
 	if len(thread.Entries) != len(want) {
 		t.Fatalf("got %d entries, want %d: %+v", len(thread.Entries), len(want), thread.Entries)

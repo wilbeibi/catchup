@@ -38,7 +38,8 @@
 // sandbox snapshots, skill catalogs, agent instructions, tool modes, and before
 // version 4 anything a plugin sourced; a live session is dominated by them)
 // and assistant/message text blocks (reasoning blocks are skipped). Tool
-// results are tool/result events, never user/message. Compaction seam events
+// results are tool/result events, never user/message; only the reply to
+// ask_user_question is read, as a user turn. Compaction seam events
 // (type prefixed "compaction/") become compaction markers. Metadata: the
 // header's id and cwd; session/title events, last writer wins;
 // request/header's data.header.config {provider,model} plus each assistant
@@ -253,8 +254,9 @@ type dshAssistantMessage struct {
 }
 
 type dshBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type    string     `json:"type"`
+	Text    string     `json:"text"`
+	Content []dshBlock `json:"content"` // tool-result
 }
 
 func readThread(fi fileInfo) (session.Thread, error) {
@@ -284,6 +286,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 	var entries []session.Entry
 	var warnings []string
 	var unknown session.UnknownTypes
+	asked := map[string]string{} // ask_user_question call id → arguments
 	dec := json.NewDecoder(r)
 	first := true
 	for dec.More() {
@@ -307,7 +310,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 				continue
 			}
 		}
-		applyLine(&src, &entries, &unknown, line)
+		applyLine(&src, &entries, &unknown, asked, line)
 	}
 	if src.Metadata["title"] == "" {
 		if cwd := src.Metadata["cwd"]; cwd != "" {
@@ -322,7 +325,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 // land on the final value naturally. Each data shape is decoded
 // independently; an unparseable or absent shape makes that event contribute
 // nothing rather than fail the line.
-func applyLine(src *session.Source, entries *[]session.Entry, unknown *session.UnknownTypes, line dshLine) {
+func applyLine(src *session.Source, entries *[]session.Entry, unknown *session.UnknownTypes, asked map[string]string, line dshLine) {
 	switch {
 	case line.Type == "user/message":
 		// Human turns only; injected context and unverified compaction
@@ -353,6 +356,35 @@ func applyLine(src *session.Source, entries *[]session.Entry, unknown *session.U
 		}
 		if s := d.Message.Source; s.Model != "" || s.Provider != "" {
 			setModel(src, s.Model, s.Provider)
+		}
+	case line.Type == "tool/call":
+		var d struct {
+			CallID    string `json:"callId"`
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		}
+		if json.Unmarshal(line.Data, &d) == nil && d.Name == "ask_user_question" {
+			asked[d.CallID] = d.Arguments
+		}
+	case line.Type == "tool/result":
+		var d struct {
+			Error   json.RawMessage `json:"error"`
+			Message struct {
+				Content []dshBlock `json:"content"`
+				Source  struct {
+					CallID string `json:"callId"`
+				} `json:"source"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line.Data, &d) != nil || d.Error != nil {
+			return
+		}
+		content := d.Message.Content
+		if len(content) == 1 && content[0].Type == "tool-result" {
+			content = content[0].Content // the wrapper logs before version 4 have
+		}
+		if input, ok := asked[d.Message.Source.CallID]; ok {
+			*entries = append(*entries, session.Answer(json.RawMessage(input), blocksText(content), msToTime(line.Time)))
 		}
 	case line.Type == "session/title":
 		var d struct {
@@ -401,8 +433,8 @@ var dshIgnored = map[string]bool{
 	"assistant/chunk": true, "text-chunks": true, "reasoning-chunks": true, "tool-call-chunks": true,
 	"assistant/attempt": true, "system/message": true, "developer/message": true,
 
-	"tool/call": true, "tool/result": true, "tool/code-dispatch": true,
-	"tool/code-dispatch-start": true, "tool/ptc-dispatch": true, "tool/ptc-dispatch-start": true,
+	"tool/code-dispatch": true, "tool/code-dispatch-start": true,
+	"tool/ptc-dispatch": true, "tool/ptc-dispatch-start": true,
 	"tool-workflow/run-start": true, "tool-workflow/run-end": true,
 	"tool-workflow/agent-start": true, "tool-workflow/agent-end": true,
 	"command/run": true, "command/done": true, "todo/write": true, "hook/invoked": true, "hook/result": true,

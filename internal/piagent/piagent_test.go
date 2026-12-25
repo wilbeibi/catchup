@@ -22,7 +22,9 @@ const transcript = `{"type":"session","version":3,"id":"019f-pi","timestamp":"20
 {"type":"branch_summary","id":"b0","parentId":"c1","timestamp":"2026-06-28T02:51:00.500Z","fromId":"x0"}
 {"type":"session_info","id":"n1","parentId":"b0","timestamp":"2026-06-28T02:51:01.000Z","name":"Pi support"}
 {"type":"branch_summary","id":"b1","parentId":"n1","timestamp":"2026-06-28T02:51:01.500Z","fromId":"x1","summary":"tried approach A; abandoned for B"}
-{"type":"message","id":"m4","parentId":"b1","timestamp":"2026-06-28T02:51:02.000Z","message":{"role":"user","content":[{"type":"text","text":"finish it"}]}}
+{"type":"message","id":"m3c","parentId":"b1","timestamp":"2026-06-28T02:51:01.600Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc3","name":"ask_user_question","arguments":{"questions":[{"question":"Which approach?","header":"Approach"}]}}]}}
+{"type":"message","id":"m3d","parentId":"m3c","timestamp":"2026-06-28T02:51:01.700Z","message":{"role":"toolResult","toolCallId":"tc3","toolName":"ask_user_question","content":[{"type":"text","text":"User has answered your questions: \"Which approach?\"=\"B\". You can now continue with the user's answers in mind."}],"isError":false}}
+{"type":"message","id":"m4","parentId":"m3d","timestamp":"2026-06-28T02:51:02.000Z","message":{"role":"user","content":[{"type":"text","text":"finish it"}]}}
 {"type":"message","id":"m5","parentId":"m4","timestamp":"2026-06-28T02:51:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}
 `
 
@@ -89,6 +91,7 @@ func TestReadPiAgentSession(t *testing.T) {
 		{session.KindFailure, session.RoleTool, "FAIL\tproj\n\nCommand exited with code 1"},
 		// b0 has no summary text and must not surface; b1 does and must.
 		{session.KindBranch, "", "tried approach A; abandoned for B"},
+		{session.KindMessage, session.RoleUser, `User has answered your questions: "Which approach?"="B". You can now continue with the user's answers in mind.`},
 		{session.KindMessage, session.RoleUser, "finish it"},
 		{session.KindMessage, session.RoleAssistant, "done"},
 	}
