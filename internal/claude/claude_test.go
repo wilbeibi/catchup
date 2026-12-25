@@ -231,6 +231,44 @@ func TestHarnessWrittenUserRecordsDropped(t *testing.T) {
 	}
 }
 
+// The name a session was given outranks the generated one, whichever was written
+// last, and a later rename outranks an earlier one. Either kind can be searched.
+func TestSessionTitles(t *testing.T) {
+	named := transcript + `{"type":"custom-title","customTitle":"First name","sessionId":"sess-b"}
+{"type":"custom-title","customTitle":"Parser rewrite","sessionId":"sess-b"}
+{"type":"ai-title","aiTitle":"Regenerated title","sessionId":"sess-b"}
+`
+	root := t.TempDir()
+	writeTranscript(t, root, "-proj", "sess-a", transcript, time.Now())
+	writeTranscript(t, root, "-proj", "sess-b", named, time.Now())
+
+	for query, want := range map[string]string{
+		"wire up catchup":   "sess-a",
+		"parser rewrite":    "sess-b",
+		"first name":        "",
+		"regenerated title": "",
+	} {
+		sums, err := New().List(context.Background(), session.Roots{Claude: root}, session.ListOptions{Query: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		for _, s := range sums {
+			got += s.Ref.SessionID
+		}
+		if got != want {
+			t.Errorf("searching %q found %q, want %q", query, got, want)
+		}
+	}
+	th, err := New().Read(context.Background(), session.Source{Path: filepath.Join(root, "projects", "-proj", "sess-b.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := th.Source.Metadata["title"]; got != "Parser rewrite" || len(th.Warnings) != 0 {
+		t.Errorf("title = %q, warnings = %q, want the last given name and none", got, th.Warnings)
+	}
+}
+
 func TestListSkipsSubagents(t *testing.T) {
 	root := t.TempDir()
 	writeTranscript(t, root, "-proj", "main-1", transcript, time.Now())

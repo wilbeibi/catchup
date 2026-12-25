@@ -8,8 +8,9 @@
 //
 // Useful records: top-level user and assistant entries; message.content as a
 // string or as text blocks; compact summaries from the known compact/summary
-// system records; ai-title, cwd, gitBranch, sessionId, and timestamp for
-// metadata and listing.
+// system records; custom-title, ai-title, cwd, gitBranch, sessionId, and
+// timestamp for metadata and listing. A custom-title is the name the Claude app
+// or /rename gave the session; it outranks ai-title, and the last one wins.
 //
 // A tool_result block with is_error set becomes a failure entry, paired
 // through tool_use_id with the assistant's tool_use block for the tool's name
@@ -176,6 +177,7 @@ type claudeLine struct {
 	IsApiErrorMessage bool            `json:"isApiErrorMessage"`
 	Error             json.RawMessage `json:"error"` // a string here, an object on system/api_error records
 	AiTitle           string          `json:"aiTitle"`
+	CustomTitle       string          `json:"customTitle"`
 	Message           *claudeMessage  `json:"message"`
 	Attachment        json.RawMessage `json:"attachment"` // its shape varies by type
 }
@@ -254,7 +256,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 		case "user", "assistant":
 			// The conversation; read below.
 		case "system", "mode", "permission-mode", "queue-operation", "last-prompt",
-			"cost-state", "started", "result", "summary", "ai-title", "agent-name":
+			"cost-state", "started", "result", "summary", "ai-title", "custom-title", "agent-name":
 			continue // session bookkeeping, UI state, and names
 		case "attachment":
 			// Context handed to the model, unless the user typed it mid-turn.
@@ -384,16 +386,19 @@ func applyMeta(src *session.Source, line claudeLine) {
 	if line.GitBranch != "" {
 		src.Metadata["branch"] = line.GitBranch
 	}
-	if line.AiTitle != "" {
+	if line.CustomTitle != "" {
+		src.Metadata["title"], src.Metadata["native_title"] = line.CustomTitle, line.CustomTitle
+	}
+	if line.AiTitle != "" && src.Metadata["native_title"] == "" {
 		src.Metadata["title"] = line.AiTitle
 	}
 }
 
 func finalizeMeta(src *session.Source) {
-	if src.Metadata["title"] == "" {
-		if cwd := src.Metadata["cwd"]; cwd != "" {
-			src.Metadata["title"] = filepath.Base(cwd)
-		}
+	if title := src.Metadata["title"]; title != "" {
+		src.Metadata["native_title"] = title // searchable; the fallback below is not a name
+	} else if cwd := src.Metadata["cwd"]; cwd != "" {
+		src.Metadata["title"] = filepath.Base(cwd)
 	}
 }
 

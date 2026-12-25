@@ -100,7 +100,7 @@ Every supported agent can supply a handoff. Amp, Grok Bot, ZCode, and DeepSeek H
 
 Select a search result by the ID it lists, with `--id`. Selecting it by rank needs the same `-q` and `--all-dirs`, and shows only the matching exchanges.
 Listings show each session's directory and recorded parent or fork relationship.
-Codex and Antigravity native titles are searchable (including renamed Codex titles). A title-only match opens the whole conversation.
+Claude Code, Codex and Antigravity session names are searchable, including ones you changed. A title-only match opens the whole conversation.
 
 Amp reads local JSON caches in `$XDG_DATA_HOME/amp/threads` (default `~/.local/share/amp/threads`).
 Set `AMP_DATA_HOME` to override the Amp data directory. Cloud-only threads are unavailable until cached locally.
