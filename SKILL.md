@@ -56,5 +56,5 @@ Preflight session reads into this conversation; listings, metadata, and `fork` d
 
 Run `catchup --help` for every other flag, recipe, and example.
 
-- Amp, Antigravity, Codex, and Grok native titles are searchable. A title-only match reads the whole conversation, not a quoted passage.
+- Amp, Antigravity, Claude Code, Codex, and Grok native titles are searchable. A title-only match reads the whole conversation, not a quoted passage.
 - Amp reads locally cached threads only; tool results and reasoning are omitted. Native Amp launch and resume are unsupported.
