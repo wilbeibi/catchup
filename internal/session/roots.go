@@ -126,7 +126,10 @@ func desktopData(getenv func(string) string, home string) string {
 //	           ~/.gemini/skills or ~/.gemini/antigravity-cli/skills are
 //	           flavor-specific)
 //	OpenCode : <home>/.config/opencode/skills  (fixed; not $XDG_DATA_HOME)
-//	PiAgent  : roots.PiAgent/skills            (respects $PI_CODING_AGENT_DIR)
+//	PiAgent  : <home>/.agents/skills           (shares Codex's entry by default;
+//	           pi discovers ~/.agents/skills and flags a skipped duplicate when
+//	           ~/.pi/agent/skills also has a copy; uses roots.PiAgent/skills
+//	           when $PI_CODING_AGENT_DIR overrides the default root)
 //	Cline    : roots.Cline/skills            (respects $CLINE_DIR; cline also
 //	           discovers ~/.agents/skills, but that path is Codex's entry —
 //	           one dir per provider keeps installs and drift checks from
@@ -140,13 +143,17 @@ func desktopData(getenv func(string) string, home string) string {
 //	           discovers ~/.agents/skills — Codex's entry, same reasoning)
 //	Grok     : roots.Grok/skills             (respects $GROK_HOME)
 func ResolveSkillDirs(roots Roots, home string) map[string]string {
+	piSkill := filepath.Join(home, ".agents", "skills")
+	if roots.PiAgent != "" && filepath.Clean(roots.PiAgent) != filepath.Join(home, ".pi", "agent") {
+		piSkill = filepath.Join(roots.PiAgent, "skills")
+	}
 	return map[string]string{
 		ProviderAmp:      filepath.Join(home, ".config", "amp", "skills"),
 		ProviderCodex:    filepath.Join(home, ".agents", "skills"),
 		ProviderClaude:   filepath.Join(roots.Claude, "skills"),
 		ProviderAgy:      filepath.Join(home, ".gemini", "config", "skills"),
 		ProviderOpenCode: filepath.Join(home, ".config", "opencode", "skills"),
-		ProviderPiAgent:  filepath.Join(roots.PiAgent, "skills"),
+		ProviderPiAgent:  piSkill,
 		ProviderCline:    filepath.Join(roots.Cline, "skills"),
 		ProviderCursor:   filepath.Join(roots.Cursor, "skills"),
 		ProviderZCode:    filepath.Join(home, ".agents", "skills"),

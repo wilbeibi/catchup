@@ -146,13 +146,21 @@ func TestResolveSkillDirsFollowOverrides(t *testing.T) {
 		// its history override must leave the skill dir alone — and the dir
 		// must still be rooted at home.
 		ProviderOpenCode: filepath.Join(home, ".config", "opencode", "skills"),
-		// Codex's dir is fixed, and ZCode shares that same entry.
-		ProviderCodex: filepath.Join(home, ".agents", "skills"),
-		ProviderZCode: filepath.Join(home, ".agents", "skills"),
+		// Codex's dir is fixed; ZCode and default PiAgent share that entry so
+		// pi does not see a duplicate copy under ~/.pi/agent/skills.
+		ProviderCodex:   filepath.Join(home, ".agents", "skills"),
+		ProviderZCode:   filepath.Join(home, ".agents", "skills"),
+		ProviderPiAgent: filepath.Join(home, ".agents", "skills"),
 	} {
 		if got := dirs[p]; got != want {
 			t.Errorf("skill dir for %q = %q, want %q", p, got, want)
 		}
+	}
+
+	piDir := t.TempDir()
+	piOverride := ResolveSkillDirs(ResolveRoots(envFrom(map[string]string{"PI_CODING_AGENT_DIR": piDir}), home), home)
+	if got, want := piOverride[ProviderPiAgent], filepath.Join(piDir, "skills"); got != want {
+		t.Errorf("skill dir for %q with PI_CODING_AGENT_DIR = %q, want %q", ProviderPiAgent, got, want)
 	}
 }
 
