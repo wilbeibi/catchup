@@ -470,6 +470,36 @@ func TestRunForkFromAnotherDir(t *testing.T) {
 	}
 }
 
+// A seed names both directories when the agent starts somewhere other than where
+// the session ran, and only then. The percent sign guards the Windows seed,
+// whose lead is a format string.
+func TestRunForkIntoNamesDirs(t *testing.T) {
+	roots := codexPairRoot(t) // sessions live in /home/u/src/proj
+	source, worktree := fxDir("/home/u/src/proj"), filepath.Join(t.TempDir(), "100%done")
+	if err := os.Mkdir(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	moved := fmt.Sprintf("It ran in %s; you are now in %s, so work there.", source, worktree)
+	for launch, want := range map[string]bool{source: false, worktree: true} {
+		var prompt string
+		withIntoRunner(t, func(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+			prompt = args[len(args)-1]
+			return nil
+		})
+		var out, errOut bytes.Buffer
+		args := []string{"fork", "codex", "--dir", source, "--into", "claude"}
+		if err := Run(context.Background(), args, roots, nil, nil, nil, "test", launch, nil, &out, &errOut); err != nil {
+			t.Fatalf("Run(%v) from %s: %v (stderr: %s)", args, launch, err, errOut.String())
+		}
+		if got := strings.Contains(prompt, moved); got != want {
+			t.Errorf("seed launched in %s names both directories = %v, want %v:\n%.300s", launch, got, want, prompt)
+		}
+		if got := strings.Contains(prompt, "session in this directory."); got == want {
+			t.Errorf("seed launched in %s says the session ran there = %v, want %v", launch, got, !want)
+		}
+	}
+}
+
 // setHome points os.UserHomeDir at dir. The variable it reads is
 // platform-specific, so tests that stand in a home go through here rather
 // than setting $HOME and passing only on Unix.
