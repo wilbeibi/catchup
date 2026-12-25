@@ -55,7 +55,8 @@ var Providers = []string{
 // nothing, so code that cuts at compaction seams must leave it alone.
 // KindFailure is a tool result the agent's own log marks failed — the world
 // saying no to something the assistant tried. Successful tool results never
-// become Entries: the assistant's next words already carry what they said.
+// become Entries, since the assistant's next words already carry what they
+// said, except the user's reply to a question the agent asked: see Answer.
 // KindStop is a provider-reported API error, not something the assistant said.
 // KindToolCall is a call the assistant made: Tool names it and Input carries
 // its arguments. It is an optional kind, shown only on request (Thread.Visible).
@@ -129,8 +130,8 @@ type Source struct {
 
 // Entry is one visible item on the conversation timeline. Kind is KindMessage,
 // KindCompact, KindBranch, KindFailure, KindStop, or KindToolCall; for messages, Role
-// is RoleUser or RoleAssistant. Successful tool results, reasoning, and
-// bookkeeping never become Entries; a tool result the log marks failed does,
+// is RoleUser or RoleAssistant. Successful tool results (bar Answer), reasoning,
+// and bookkeeping never become Entries; a tool result the log marks failed does,
 // as a KindFailure whose Text is what came back. Provider API errors become
 // KindStop entries so their text cannot be mistaken for assistant speech.
 type Entry struct {
@@ -148,6 +149,12 @@ type Entry struct {
 	// Reason is the provider's error code for a KindStop entry.
 	Reason string
 
+	// MidTurn marks a user message sent inside a running exchange: a remark typed
+	// while the agent worked, or the reply to its question. Such a message does
+	// not begin an exchange, so --last never cuts one off from its request. Only
+	// logs that tell the two apart set it.
+	MidTurn bool
+
 	// Retained marks an entry that sits before a compaction seam and that the
 	// agent's own log says survived it: the model still held this turn verbatim
 	// afterwards. Only the providers whose logs record the replaced context set
@@ -164,6 +171,28 @@ func Failure(tool string, input json.RawMessage, text string, at time.Time) Entr
 		Kind: KindFailure, Role: RoleTool, Tool: tool,
 		Input: compactInput(input), Text: text, Time: at,
 	}
+}
+
+// Answer builds the user turn for a reply to the agent's question tool. Logs
+// file it as one more successful tool result, but the words are the user's
+// decision. input is the call's arguments: a question the reply does not repeat
+// goes ahead of it, since some logs record only the choice.
+func Answer(input json.RawMessage, reply string, at time.Time) Entry {
+	type question struct {
+		Question string `json:"question"`
+	}
+	var call struct {
+		question
+		Questions []question `json:"questions"`
+	}
+	json.Unmarshal(input, &call)
+	var lines []string
+	for _, q := range append(call.Questions, call.question) {
+		if !strings.Contains(reply, q.Question) {
+			lines = append(lines, q.Question)
+		}
+	}
+	return Entry{Kind: KindMessage, Role: RoleUser, Text: strings.Join(append(lines, reply), "\n"), Time: at, MidTurn: true}
 }
 
 // ToolCall builds the entry for a call the assistant made. Unlike Failure it
@@ -208,6 +237,12 @@ func (e Entry) InputText() string {
 		return s
 	}
 	return e.Input
+}
+
+// StartsTurn reports whether e begins an exchange: a user message that is not
+// part of one already running.
+func (e Entry) StartsTurn() bool {
+	return e.Kind == KindMessage && e.Role == RoleUser && !e.MidTurn
 }
 
 // Thread is a fully read session: its Source plus the ordered, visible

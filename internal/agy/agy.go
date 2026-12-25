@@ -16,9 +16,9 @@
 // KindToolCall), CHECKPOINT (compaction marker), ERROR_MESSAGE (provider API
 // or model-output stop as KindStop), and tool steps with status "ERROR"
 // (KindFailure, paired in order with the preceding PLANNER_RESPONSE's
-// tool_calls). Successful tool steps — including agy 1.5.14 shell commands
-// logged as GENERIC with exit codes only in prose — and bookkeeping steps are
-// skipped.
+// tool_calls). The answer to an ask_question call is a user turn. Other
+// successful tool steps — including agy 1.5.14 shell commands logged as GENERIC
+// with exit codes only in prose — and bookkeeping steps are skipped.
 //
 // Metadata comes from <root>/conversation_summaries.db (opened read-only via
 // internal/sqlitedb for WAL visibility): native title, workspace_uris, and
@@ -602,6 +602,9 @@ func readEntries(fi fileInfo) ([]session.Entry, string, []string, error) {
 					tool = strings.ToLower(step.Type)
 				}
 				entries = append(entries, session.Failure(tool, call.Args, stepErrorText(step), ts))
+			} else if _, answer, ok := strings.Cut(step.Content, "\nA1:"); ok && call.Name == "ask_question" {
+				// Timing lines lead; a canceled question has no A1.
+				entries = append(entries, session.Answer(call.Args, "A1:"+answer, ts))
 			}
 		case "EPHEMERAL_MESSAGE", "SYSTEM_MESSAGE", "CONVERSATION_HISTORY":
 			// Status lines, injected context, and the CLI's own replay.

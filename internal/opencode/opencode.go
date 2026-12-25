@@ -20,7 +20,8 @@
 // the migration keep their items inline.
 //
 // In 2.x, user rows and the text items of assistant rows form the timeline, a
-// tool item that failed becomes a failure entry (see toolState), and a
+// tool item that failed becomes a failure entry (see toolState), the reply to
+// a question tool becomes a user turn, and a
 // completed compaction row becomes a compaction marker carrying its summary.
 // Synthetic and system rows are injected context, not user turns.
 //
@@ -410,9 +411,9 @@ func readThread(ctx context.Context, db *sql.DB, src session.Source) (session.Th
 			flush()
 			entries = append(entries, session.Entry{Kind: session.KindCompact, Time: curTime})
 		case "tool":
-			if failure, ok := toolFailure(pdata, msToTime(ptime)); ok {
+			if e, ok := toolEntry(pdata, msToTime(ptime)); ok {
 				flush()
-				entries = append(entries, failure)
+				entries = append(entries, e)
 			}
 		case "reasoning", "step-start", "step-finish", "patch", "file", "snapshot":
 			// The model's own scratch work and the turn frames around it.
@@ -518,13 +519,13 @@ func appendAssistant(entries []session.Entry, unknown *session.UnknownTypes, dat
 				text = append(text, c.Text)
 			}
 		case "tool":
-			if failure, ok := c.State.failure(); ok {
+			ts := at
+			if c.Time.Created != 0 {
+				ts = msToTime(c.Time.Created)
+			}
+			if e, ok := c.State.entry(c.Name, ts); ok {
 				flush()
-				ts := at
-				if c.Time.Created != 0 {
-					ts = msToTime(c.Time.Created)
-				}
-				entries = append(entries, session.Failure(c.Name, c.State.Input, failure, ts))
+				entries = append(entries, e)
 			}
 		case "reasoning":
 			// The model's own scratch work.
@@ -601,18 +602,34 @@ func (s toolState) failure() (string, bool) {
 	if s.Metadata.Exit == 0 {
 		return "", false
 	}
+	return s.text(), true
+}
+
+func (s toolState) text() string {
 	if s.Output != "" {
-		return s.Output, true
+		return s.Output
 	}
 	var text []string
 	for _, c := range s.Content {
 		text = append(text, c.Text)
 	}
-	return strings.Join(text, "\n"), true
+	return strings.Join(text, "\n")
 }
 
-// toolFailure converts a failed legacy tool part.
-func toolFailure(partData string, at time.Time) (session.Entry, bool) {
+// entry is what a tool call puts on the timeline: a failure, the user's reply
+// to a question, or nothing.
+func (s toolState) entry(tool string, at time.Time) (session.Entry, bool) {
+	if text, ok := s.failure(); ok {
+		return session.Failure(tool, s.Input, text, at), true
+	}
+	if tool == "question" && s.Status == "completed" {
+		return session.Answer(s.Input, s.text(), at), true
+	}
+	return session.Entry{}, false
+}
+
+// toolEntry is entry for a legacy tool part.
+func toolEntry(partData string, at time.Time) (session.Entry, bool) {
 	var p struct {
 		Type  string    `json:"type"`
 		Tool  string    `json:"tool"`
@@ -622,8 +639,7 @@ func toolFailure(partData string, at time.Time) (session.Entry, bool) {
 	if p.Type != "tool" {
 		return session.Entry{}, false
 	}
-	text, ok := p.State.failure()
-	return session.Failure(p.Tool, p.State.Input, text, at), ok
+	return p.State.entry(p.Tool, at)
 }
 
 // cleanModel reduces the model column (sometimes a JSON object) to a readable

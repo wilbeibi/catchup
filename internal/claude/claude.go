@@ -13,8 +13,13 @@
 //
 // A tool_result block with is_error set becomes a failure entry, paired
 // through tool_use_id with the assistant's tool_use block for the tool's name
-// and input. Successful results are not on the timeline. Each tool_use and
+// and input. Successful results are not on the timeline, except the reply to
+// AskUserQuestion, which is a user turn. Each tool_use and
 // server_tool_use block becomes a tool-call entry after its record's text.
+//
+// A message the user typed while the agent was working is folded into the
+// running turn: it is recorded as a queued_command attachment and, unlike one
+// sent between turns, as no user record (seen in 2.1.219 to 2.1.358).
 //
 // Ignored by default: successful tool_result, thinking, queue/mode/
 // permission bookkeeping, file-history snapshots, last-prompt, subagent
@@ -172,6 +177,7 @@ type claudeLine struct {
 	Error             json.RawMessage `json:"error"` // a string here, an object on system/api_error records
 	AiTitle           string          `json:"aiTitle"`
 	Message           *claudeMessage  `json:"message"`
+	Attachment        json.RawMessage `json:"attachment"` // its shape varies by type
 }
 
 type claudeMessage struct {
@@ -250,8 +256,14 @@ func readThread(fi fileInfo) (session.Thread, error) {
 		case "system", "mode", "permission-mode", "queue-operation", "last-prompt",
 			"cost-state", "started", "result", "summary", "ai-title", "agent-name":
 			continue // session bookkeeping, UI state, and names
-		case "attachment", "file-history-snapshot", "file-history-delta":
-			continue // context handed to the model, and the edits it made
+		case "attachment":
+			// Context handed to the model, unless the user typed it mid-turn.
+			if text := queuedMessage(line); text != "" {
+				entries = append(entries, session.Entry{Kind: session.KindMessage, Role: session.RoleUser, Text: text, Time: session.ParseTime(line.Timestamp), MidTurn: true})
+			}
+			continue
+		case "file-history-snapshot", "file-history-delta":
+			continue // the edits the agent made
 		case "bridge-session", "fork-context-ref", "pr-link", "frame-link":
 			continue // pointers to other sessions and surfaces
 		case "atis-latch", "artifact-comment-monitor", "artifact-autoreact-ledger":
@@ -281,6 +293,8 @@ func readThread(fi fileInfo) (session.Thread, error) {
 				delete(calls, b.ToolUseID)
 				if b.IsError {
 					entries = append(entries, session.Failure(call.name, call.input, extractText(b.Content), ts))
+				} else if call.name == "AskUserQuestion" {
+					entries = append(entries, session.Answer(call.input, extractText(b.Content), ts))
 				}
 			}
 		}
@@ -325,6 +339,24 @@ func readThread(fi fileInfo) (session.Thread, error) {
 
 	finalizeMeta(&src)
 	return session.Thread{Source: src, Entries: entries, Warnings: unknown.AppendTo(warnings)}, nil
+}
+
+// queuedMessage is the text of an attachment holding a message the user sent
+// while the agent was working, or "". Background tasks and other agents queue
+// theirs in the same shape and are told apart by origin.
+func queuedMessage(line claudeLine) string {
+	var a struct {
+		Type   string          `json:"type"`
+		Prompt json.RawMessage `json:"prompt"`
+		Origin struct {
+			Kind string `json:"kind"`
+		} `json:"origin"`
+	}
+	if json.Unmarshal(line.Attachment, &a) != nil || line.IsSidechain ||
+		a.Type != "queued_command" || a.Origin.Kind != "human" {
+		return ""
+	}
+	return extractText(a.Prompt)
 }
 
 func newSource(fi fileInfo) session.Source {

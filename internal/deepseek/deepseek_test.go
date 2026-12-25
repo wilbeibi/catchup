@@ -34,6 +34,8 @@ const transcript = `{"type":"session","version":0,"id":"session-abc","createdAt"
 {"type":"assistant/message","seq":13,"time":1786871595900,"data":{"turn":1,"step":2,"message":{"content":[{"type":"text","text":"done"}],"role":"assistant","id":"a2","source":{"kind":"model","provider":"deepseek-official","model":"deepseek-v4-flash"}}},"surfaceOp":"append"}
 {"type":"step/end","seq":14,"time":1786871595950,"data":{"turn":1,"step":2}}
 {"type":"turn/end","seq":15,"time":1786871595951,"data":{"turn":1,"reason":"end_turn"}}
+{"type":"tool/call","seq":15,"time":1786871595960,"data":{"turn":1,"step":2,"callId":"c2","name":"ask_user_question","arguments":"{\"questions\": [{\"id\": \"route\", \"question\": \"Which route?\", \"options\": [{\"label\": \"short\"}]}]}"}}
+{"type":"tool/result","seq":15,"time":1786871595970,"data":{"turn":1,"step":2,"message":{"source":{"kind":"tool","callId":"c2"},"content":[{"type":"tool-result","toolCallId":"c2","content":[{"type":"text","text":"{\"answers\":[{\"id\":\"route\",\"selected\":[\"short\"]}]}"}],"isError":false}],"role":"user","id":"r2"}}}
 {"type":"session/title","seq":16,"time":1786871596000,"data":{"title":"dsh support","messageSeqs":[4],"source":{"kind":"provider","provider":"session-title-first-prompt-llm","model":{"provider":"deepseek-official","model":"deepseek-v4-flash"}}}}
 {"type":"compaction/checkpoint","seq":17,"time":1786871600000,"data":{"summary":"summary so far"}}
 {"type":"user/message","seq":18,"time":1786871600100,"data":{"content":[{"type":"text","text":"compacted replacement"}],"source":{"kind":"plugin","plugin":"compaction"},"role":"user","id":"u4"},"surfaceOp":{"op":"replace","shadowed":[4]}}
@@ -45,6 +47,7 @@ var wantEntries = []session.Entry{
 	{Kind: session.KindMessage, Role: session.RoleUser, Text: "support dsh", Time: time.UnixMilli(1786871592688)},
 	{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "I will inspect the format.", Time: time.UnixMilli(1786871595652)},
 	{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "done", Time: time.UnixMilli(1786871595900)},
+	{Kind: session.KindMessage, Role: session.RoleUser, Text: "Which route?\n" + `{"answers":[{"id":"route","selected":["short"]}]}`, Time: time.UnixMilli(1786871595970), MidTurn: true},
 	{Kind: session.KindCompact, Text: "summary so far", Time: time.UnixMilli(1786871600000)},
 	{Kind: session.KindMessage, Role: session.RoleUser, Text: "finish it", Time: time.UnixMilli(1786871600200)},
 	{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "first part\nsecond part", Time: time.UnixMilli(1786871600300)},
@@ -96,6 +99,8 @@ const transcriptV4 = `{"type":"session","version":4,"id":"session-new","createdA
 {"type":"session-log-deepseek/delivery-accepted","seq":16,"time":1790566682182,"data":{"sessionId":"session-new","sessionFormatVersion":4,"throughSeq":14}}
 {"type":"session/title","seq":17,"time":1790566682481,"data":{"title":"pong reply request","messageSeqs":[8],"source":{"kind":"provider","provider":"session-title-first-prompt-llm","model":{"provider":"deepseek-official","model":"deepseek-flash"}}}}
 {"type":"assistant/message","seq":18,"time":1790566682620,"data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"reasoning","text":""},{"type":"text","text":"pong"}],"source":{"kind":"model","provider":"deepseek-official","model":"deepseek-flash","replayState":{"response":{"kind":"deepseek-messages","version":1,"model":"deepseek-flash"},"blocks":[{"type":"reasoning","signature":"sig"},{"type":"text"}]}},"id":"a1"},"usage":{"inputTokens":6980,"outputTokens":3,"totalTokens":6983}},"surfaceOp":"append"}
+{"type":"tool/call","seq":18,"time":1790566682621,"data":{"turn":1,"step":1,"callId":"c1","name":"ask_user_question","arguments":"{\"questions\": [{\"id\": \"again\", \"question\": \"Again?\", \"options\": [{\"label\": \"yes\"}]}]}"}}
+{"type":"tool/result","seq":18,"time":1790566682622,"data":{"turn":1,"step":1,"message":{"role":"tool","source":{"kind":"tool","callId":"c1"},"toolCallId":"c1","content":[{"type":"text","text":"{\"answers\":[{\"id\":\"again\",\"selected\":[\"yes\"]}]}"}],"isError":false,"id":"r1"}}}
 {"type":"step/end","seq":19,"time":1790566682624,"data":{"turn":1,"step":1}}
 {"type":"turn/end","seq":20,"time":1790566682629,"data":{"turn":1,"reason":{"kind":"completed"}}}
 `
@@ -348,6 +353,7 @@ func TestMigratedSession(t *testing.T) {
 	want = []session.Entry{
 		{Kind: session.KindMessage, Role: session.RoleUser, Text: "say pong", Time: time.UnixMilli(1790566681538)},
 		{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "pong", Time: time.UnixMilli(1790566682620)},
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "Again?\n" + `{"answers":[{"id":"again","selected":["yes"]}]}`, Time: time.UnixMilli(1790566682622), MidTurn: true},
 	}
 	if !slices.Equal(thread.Entries, want) || len(thread.Warnings) != 0 {
 		t.Fatalf("version 4 entries = %+v, warnings = %q", thread.Entries, thread.Warnings)

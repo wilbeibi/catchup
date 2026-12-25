@@ -15,7 +15,8 @@
 //
 // A toolResult message with isError set becomes a failure entry, paired
 // through toolCallId with the assistant's toolCall block for the arguments;
-// the result names its own tool. Successful results are not on the timeline.
+// the result names its own tool. Successful results are not on the timeline,
+// except the reply to the ask_user_question extension tool, which is a user turn.
 //
 // Ignored by default: toolCall content blocks, successful toolResult
 // messages, thinking blocks, labels, custom entries and messages, and token
@@ -349,6 +350,8 @@ func pathEntries(path []piLine) []session.Entry {
 				delete(calls, line.Message.ToolCallID)
 				if line.Message.IsError {
 					entries = append(entries, failureEntry(line, call))
+				} else if line.Message.ToolName == "ask_user_question" {
+					entries = append(entries, session.Answer(call.Arguments, extractText(line.Message.Content), messageTime(line)))
 				}
 				continue
 			}

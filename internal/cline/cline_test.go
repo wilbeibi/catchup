@@ -26,7 +26,8 @@ const manifestJSON = `{
 }`
 
 // m3a to m3c are the shapes Cline 3.0.77 writes for a failed command, a failed
-// edit, and a rejected call.
+// edit, and a rejected call. m3d and m3e follow cline/cline 9989d14
+// (createAskQuestionTool, ToolResultContent), not an observed session.
 const messagesJSON = `{
   "version": 1,
   "updated_at": "2026-07-17T15:08:51.755Z",
@@ -40,6 +41,8 @@ const messagesJSON = `{
     {"id":"m3a","role":"user","content":[{"type":"tool_result","tool_use_id":"c2","name":"run_commands","content":[{"query":"echo fine","result":"tool output","success":true},{"query":"cat gone","result":"[Command exited with code 1]\n\n[stderr]\ncat: gone","error":"Command exited with code 1","success":false}]}],"ts":1784300929100},
     {"id":"m3b","role":"user","content":[{"type":"tool_result","tool_use_id":"c3","name":"editor","content":"{\"query\":\"edit:/x\",\"result\":\"\",\"error\":\"text not found\",\"success\":false}"}],"ts":1784300929200},
     {"id":"m3c","role":"user","content":[{"type":"tool_result","tool_use_id":"c4","name":"submit_and_exit","content":"{\"error\":\"Too small\"}","is_error":true}],"ts":1784300929300},
+    {"id":"m3d","role":"assistant","content":[{"type":"tool_use","id":"c5","name":"ask_question","input":{"question":"Which editor?","options":["vim","emacs"]}}],"ts":1784300929400},
+    {"id":"m3e","role":"user","content":[{"type":"tool_result","tool_use_id":"c5","name":"ask_question","content":"vim"}],"ts":1784300929500},
     {"id":"m4","role":"user","content":"Context summary:\n\nsummary so far","metadata":{"kind":"compaction_summary","summary":"summary so far","tokensBefore":9000},"ts":1784300930000},
     {"id":"m5","role":"user","content":[{"type":"text","text":"<user_input mode=\"act\">finish it</user_input>"}],"ts":1784300931000},
     {"id":"m6","role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"done"}],"ts":1784300932000}
@@ -97,6 +100,7 @@ func TestReadClineSession(t *testing.T) {
 		{Kind: "failure", Role: "tool", Tool: "run_commands", Input: `"cat gone"`, Text: "[Command exited with code 1]\n\n[stderr]\ncat: gone"},
 		{Kind: "failure", Role: "tool", Tool: "editor", Input: `"edit:/x"`, Text: "text not found"},
 		{Kind: "failure", Role: "tool", Tool: "submit_and_exit", Text: `{"error":"Too small"}`},
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "Which editor?\nvim"},
 		{Kind: session.KindCompact, Text: "summary so far"},
 		{Kind: session.KindMessage, Role: session.RoleUser, Text: "finish it"},
 		{Kind: session.KindMessage, Role: session.RoleAssistant, Text: "done"},
