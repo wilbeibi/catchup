@@ -204,7 +204,7 @@ func TestHarnessWrittenUserRecordsDropped(t *testing.T) {
 		"<bash-stdout>claude\nsession</bash-stdout><bash-stderr></bash-stderr>",
 		// A wrapper that never closes is not the harness's spelling: kept.
 		"<task-notification><result>cut short",
-		"<system-reminder>be brief</system-reminder>\n\nwhy did the build fail?", // mixed: kept whole
+		"why did the build fail?", // Claude Desktop saves its reminder ahead of the prompt
 		"<command-name>/mine</command-name> is my own tag, keep it",
 		"<div>hello</div> why does this not render?",
 		"<system-reminder-notes>my own notes</system-reminder-notes>",

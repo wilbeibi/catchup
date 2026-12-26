@@ -63,6 +63,12 @@ const rolloutOne = `{"timestamp":"2026-06-26T21:31:46.0Z","type":"session_meta",
 {"timestamp":"2026-06-26T21:32:05.0Z","type":"response_item","payload":{"type":"reasoning","summary":[]}}
 {"timestamp":"2026-06-26T21:32:08.0Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi human"}]}}
 {"timestamp":"2026-06-26T21:32:10.0Z","type":"event_msg","payload":{"type":"context_compacted"}}
+{"timestamp":"2026-06-26T21:32:11.0Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{\"questions\":[{\"header\":\"Plan\",\"id\":\"plan\",\"question\":\"Which plan?\",\"options\":[{\"label\":\"Small\",\"description\":\"one file\"}]},{\"header\":\"Tests\",\"id\":\"tests\",\"question\":\"Add tests?\",\"options\":[{\"label\":\"No\",\"description\":\"later\"}]}]}","call_id":"call-4"}}
+{"timestamp":"2026-06-26T21:32:12.0Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-4","output":"{\"answers\":{\"tests\":{\"answers\":[\"No\"]},\"plan\":{\"answers\":[\"Small\"]}}}"}}
+{"timestamp":"2026-06-26T21:32:12.1Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{\"questions\":[{\"header\":\"Name\",\"id\":\"name\",\"question\":\"Which name?\",\"options\":[]}]}","call_id":"call-5"}}
+{"timestamp":"2026-06-26T21:32:12.2Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-5","output":"{\"answers\":{}}"}}
+{"timestamp":"2026-06-26T21:32:13.0Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"msg-1","phase":"final_answer","delivery":"async","content":[{"type":"Text","text":"Ship it today?\n- Yes\n- No"}],"questions":[{"title":"Ship it today?","options":["Yes","No"]}]}}}
+{"timestamp":"2026-06-26T21:32:14.0Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"msg-2","phase":"final_answer","content":[{"type":"Text","text":"hi human"}]}}}
 `
 
 func TestReadThread(t *testing.T) {
@@ -88,7 +94,9 @@ func TestReadThread(t *testing.T) {
 	}
 	// developer role, the AGENTS.md injection, tool outputs, and reasoning are
 	// all dropped; the typed turns, the calls, the command that exited non-zero,
-	// and the compaction marker remain.
+	// and the compaction marker remain. So do the answers to two questions, each
+	// under its own, and questions left open; an item_completed message without
+	// one repeats a response_item.
 	want := []struct{ kind, role, text string }{
 		{session.KindMessage, session.RoleUser, "hello codex"},
 		{session.KindToolCall, "", ""},
@@ -98,6 +106,12 @@ func TestReadThread(t *testing.T) {
 		{session.KindToolCall, "", ""},
 		{session.KindMessage, session.RoleAssistant, "hi human"},
 		{session.KindCompact, "", ""},
+		{session.KindToolCall, "", ""},
+		{session.KindMessage, session.RoleAssistant, "Which plan?\nAdd tests?"},
+		{session.KindMessage, session.RoleUser, "Which plan?\nSmall\nAdd tests?\nNo"},
+		{session.KindToolCall, "", ""},
+		{session.KindMessage, session.RoleAssistant, "Which name?"},
+		{session.KindMessage, session.RoleAssistant, "Ship it today?\n- Yes\n- No"},
 	}
 	if len(th.Entries) != len(want) {
 		t.Fatalf("got %d entries, want %d: %+v", len(th.Entries), len(want), th.Entries)
@@ -114,7 +128,7 @@ func TestReadThread(t *testing.T) {
 	// Each call keeps a name and its input as JSON, however Codex spelled it.
 	var calls []string
 	for _, e := range th.Entries {
-		if e.Kind == session.KindToolCall {
+		if e.Kind == session.KindToolCall && e.Tool != "request_user_input" {
 			calls = append(calls, e.Tool+" "+e.Input)
 		}
 	}
@@ -143,6 +157,17 @@ func TestListRecencyAndResolveByID(t *testing.T) {
 		`{"type":"session_meta","payload":{"id":"sess-2","cwd":"/a/new"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"second"}]}}
 `, time.Now())
+	// A forked subagent's rollout repeats its parent's session_meta.
+	writeRollout(t, root, "rollout-older-sess-3.jsonl",
+		`{"type":"session_meta","payload":{"id":"sess-3","forked_from_id":"sess-1","cwd":"/a/old","source":{"subagent":{"thread_spawn":{"parent_thread_id":"sess-1","depth":1}}}}}
+{"type":"session_meta","payload":{"id":"sess-1","cwd":"/a/old","source":"cli"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"third"}]}}
+`, old.Add(-time.Hour))
+	// Codex's own command reviewer is newest, but nobody asked for it.
+	writeRollout(t, root, "rollout-newest-sess-4.jsonl",
+		`{"type":"session_meta","payload":{"id":"sess-4","cwd":"/a/new","source":{"subagent":{"other":"guardian"}}}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"review this command"}]}}
+`, time.Now().Add(time.Minute))
 
 	p := New()
 	roots := session.Roots{Codex: root}
@@ -151,8 +176,12 @@ func TestListRecencyAndResolveByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sums) != 2 {
-		t.Fatalf("got %d summaries, want 2", len(sums))
+	var ids []string
+	for _, s := range sums {
+		ids = append(ids, s.Ref.SessionID)
+	}
+	if want := []string{"sess-2", "sess-1", "sess-3"}; !slices.Equal(ids, want) {
+		t.Fatalf("listed %q, want %q", ids, want)
 	}
 	if sums[0].Rank != 1 || sums[0].Ref.SessionID != "sess-2" {
 		t.Errorf("newest should rank 1: %+v", sums[0])
@@ -180,6 +209,8 @@ func TestIsInjectedUserText(t *testing.T) {
 		"# AGENTS.md instructions for /home/u/src/proj\n\n<INSTRUCTIONS>\nbe nice\n</INSTRUCTIONS>",
 		"<system-reminder>context</system-reminder>",
 		"<environment_context>cwd</environment_context>\n<skill>a skill</skill>",
+		"<external_codex_apps_open_page>{\"page_id\":null}</external_codex_apps_open_page>",
+		"<codex_internal_context source=\"goal\">keep going</codex_internal_context>",
 		"<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>",
 	}
 	for _, s := range injected {
@@ -190,6 +221,7 @@ func TestIsInjectedUserText(t *testing.T) {
 
 	// Anything the person actually wrote keeps the whole turn, envelope and all.
 	kept := []string{
+		"<skill name=\"mine\">please review this skill</skill>",
 		"fix the auth flow",
 		"<system-reminder>context</system-reminder>\n\nfix the auth flow",
 		"# AGENTS.md instructions\n\nwrite them for me",
@@ -206,7 +238,7 @@ func TestIsInjectedUserText(t *testing.T) {
 // the rollout item carrying the history it handed the model, and the event
 // that announces it. Two more compactions follow, keeping a later turn; the
 // final pair has no visible entry before it and must remain a distinct seam.
-const rolloutCompacted = `{"timestamp":"2026-07-26T21:00:00.0Z","type":"session_meta","payload":{"id":"sess-2","cwd":"/home/u/src/proj"}}
+const rolloutCompacted = `{"timestamp":"2026-07-26T21:00:00.0Z","type":"session_meta","payload":{"id":"sess-2","cwd":"/home/u/src/proj","history_base":{"thread_id":"sess-0","end_ordinal_exclusive":40,"end_byte_offset":9000}}}
 {"timestamp":"2026-07-26T21:01:00.0Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"first question"}]}}
 {"timestamp":"2026-07-26T21:02:00.0Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"first answer"}]}}
 {"timestamp":"2026-07-26T21:03:00.0Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"second question"}]}}
@@ -267,10 +299,10 @@ func TestReadCompaction(t *testing.T) {
 		}
 	}
 
-	if len(th.Warnings) != 1 || !strings.Contains(th.Warnings[0], "telemetry_probe") ||
-		!strings.Contains(th.Warnings[0], "response_item/chat_message") ||
-		!strings.Contains(th.Warnings[0], "event_msg/user_post") || strings.Contains(th.Warnings[0], "token_usage_record") {
-		t.Errorf("warnings = %q, want one naming the unrecognized outer and nested record types", th.Warnings)
+	if len(th.Warnings) != 2 || !strings.Contains(th.Warnings[0], "sess-0") || !strings.Contains(th.Warnings[1], "telemetry_probe") ||
+		!strings.Contains(th.Warnings[1], "response_item/chat_message") ||
+		!strings.Contains(th.Warnings[1], "event_msg/user_post") || strings.Contains(th.Warnings[1], "token_usage_record") {
+		t.Errorf("warnings = %q, want one naming the file with the earlier turns and one naming the unrecognized outer and nested record types", th.Warnings)
 	}
 }
 
