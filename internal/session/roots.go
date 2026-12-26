@@ -164,29 +164,33 @@ func ResolveSkillDirs(roots Roots, home string) map[string]string {
 }
 
 // ResolveCurrent reports the session each provider says we are running inside,
-// keyed by provider name. Five agents inject such a signal into every shell
-// they spawn: Claude Code ($CLAUDE_CODE_SESSION_ID), Copilot CLI
-// ($COPILOT_AGENT_SESSION_ID, whose value is the id --resume takes),
-// Antigravity CLI ($ANTIGRAVITY_CONVERSATION_ID, the id --conversation takes),
-// Grok Build ($GROK_SESSION_ID), and Cursor CLI ($CURSOR_CONVERSATION_ID).
+// keyed by provider name. The agents below set a variable in every shell they
+// spawn, holding the id catchup lists the session under. Codex, OpenCode, Pi and
+// DeepSeek Harness were checked on codex 0.180.0, opencode 2.6.7, pi 1.11.0 and
+// a dsh session log.
+//
 // Unified agent-host sets both $GROK_SESSION_ID and $CURSOR_CONVERSATION_ID for
-// a Grok session, so $GROK_SESSION_ID claims the shell and leaves Cursor unset;
-// Codex and OpenCode spawn shells indistinguishable from a plain terminal, so
-// they contribute nothing. A provider absent from the map (or mapped to "")
-// has no in-band current session, and the caller falls back to the newest
-// session in the working directory.
+// a Grok session, so $GROK_SESSION_ID claims the shell and leaves Cursor unset.
+// An agent started from another agent's shell inherits its variable, so several
+// providers can have a current session at once. A provider absent from the map
+// (or mapped to "") has none, and the caller falls back to the newest session in
+// the working directory.
 //
 // getenv is injected for the reason given on ResolveRoots.
 func ResolveCurrent(getenv func(string) string) map[string]string {
 	current := map[string]string{}
-	if id := getenv("CLAUDE_CODE_SESSION_ID"); id != "" {
-		current[ProviderClaude] = id
-	}
-	if id := getenv("COPILOT_AGENT_SESSION_ID"); id != "" {
-		current[ProviderCopilot] = id
-	}
-	if id := getenv("ANTIGRAVITY_CONVERSATION_ID"); id != "" {
-		current[ProviderAgy] = id
+	for name, key := range map[string]string{
+		ProviderClaude:   "CLAUDE_CODE_SESSION_ID",
+		ProviderCopilot:  "COPILOT_AGENT_SESSION_ID",    // the id --resume takes
+		ProviderAgy:      "ANTIGRAVITY_CONVERSATION_ID", // the id --conversation takes
+		ProviderCodex:    "CODEX_THREAD_ID",
+		ProviderOpenCode: "OPENCODE_SESSION_ID",
+		ProviderPiAgent:  "PI_SESSION_ID",
+		ProviderDeepSeek: "DSH_SESSION_ID",
+	} {
+		if id := getenv(key); id != "" {
+			current[name] = id
+		}
 	}
 	if id := getenv("GROK_SESSION_ID"); id != "" {
 		current[ProviderGrok] = id

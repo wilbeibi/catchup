@@ -184,6 +184,15 @@ func TestResolveCurrent(t *testing.T) {
 	if len(got) != 1 || got[ProviderCursor] != "sess-4" {
 		t.Fatalf("current = %+v", got)
 	}
+	// Codex started from a Pi shell: each names its own session.
+	got = ResolveCurrent(envFrom(map[string]string{"CODEX_THREAD_ID": "sess-6", "PI_SESSION_ID": "sess-7"}))
+	if len(got) != 2 || got[ProviderCodex] != "sess-6" || got[ProviderPiAgent] != "sess-7" {
+		t.Fatalf("current = %+v", got)
+	}
+	got = ResolveCurrent(envFrom(map[string]string{"OPENCODE_SESSION_ID": "sess-8", "DSH_SESSION_ID": "sess-9"}))
+	if len(got) != 2 || got[ProviderOpenCode] != "sess-8" || got[ProviderDeepSeek] != "sess-9" {
+		t.Fatalf("current = %+v", got)
+	}
 	got = ResolveCurrent(envFrom(map[string]string{"GROK_SESSION_ID": "sess-5", "CURSOR_CONVERSATION_ID": "sess-5"}))
 	if len(got) != 1 || got[ProviderGrok] != "sess-5" {
 		t.Fatalf("unified agent-host env must claim grok without shadowing cursor: %+v", got)

@@ -732,6 +732,15 @@ func TestCurrentSessionBeatsNewest(t *testing.T) {
 		t.Errorf("newest session leaked despite injected current id:\n%s", got.String())
 	}
 
+	// A session the agent never saved has an id and no log: newest-in-cwd again.
+	var unsaved bytes.Buffer
+	if err := Run(context.Background(), []string{"claude"}, roots, map[string]string{session.ProviderClaude: "sess-unsaved"}, nil, nil, "test", cwd, nil, &unsaved, &errOut); err != nil {
+		t.Fatalf("Run with an unsaved current session: %v (stderr: %s)", err, errOut.String())
+	}
+	if !strings.Contains(unsaved.String(), "session: sess-new") {
+		t.Errorf("unsaved current session should fall back to newest, got:\n%s", unsaved.String())
+	}
+
 	// An explicit --dir outranks the injected current id: pointing at a
 	// directory means pointing away from the session this process sits in.
 	var dirOut bytes.Buffer
