@@ -1149,10 +1149,12 @@ func locate(ctx context.Context, prov session.Provider, roots session.Roots, cmd
 		opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Show: cmd.Show}
 		return resolveRank(ctx, prov, cmd.Target.Provider, roots, opts, cmd.Target.Rank)
 	case current[cmd.Target.Provider] != "":
-		return prov.Resolve(ctx, roots, current[cmd.Target.Provider])
-	default:
-		return newestInCwd(ctx, prov, roots, cmd.Target.Provider, cwd)
+		// An unsaved session (codex exec --ephemeral) has an id but no log.
+		if src, err := prov.Resolve(ctx, roots, current[cmd.Target.Provider]); err == nil {
+			return src, nil
+		}
 	}
+	return newestInCwd(ctx, prov, roots, cmd.Target.Provider, cwd)
 }
 
 // visible hides the optional entries --show did not ask for; every read goes
