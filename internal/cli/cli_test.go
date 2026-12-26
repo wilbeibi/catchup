@@ -1157,6 +1157,9 @@ func TestRunForkInto(t *testing.T) {
 	if strings.Contains(seeded, "zanzibar") {
 		t.Fatalf("fork --into seeded a hidden tool call, got %q", seeded)
 	}
+	if strings.Contains(seeded, "elided") {
+		t.Fatalf("fork --into says it cut a transcript it seeded whole, got %q", seeded)
+	}
 }
 
 // A bare same-agent --into is far more likely a mistyped native fork, so it is
@@ -1509,6 +1512,13 @@ func TestRunClampsOversizedEntries(t *testing.T) {
 	}
 	if !strings.Contains(seedText(t, cwd, prompt), "elided; rerun with --full") {
 		t.Error("seeded transcript was not clamped")
+	}
+	// The seeded agent is told a command that prints the whole text from any directory.
+	if want := "`catchup codex --id sess-big --full`"; !strings.Contains(prompt, want) {
+		t.Errorf("seed does not name %s:\n%.600s", want, prompt)
+	}
+	if out := runWithCwd(t, roots, t.TempDir(), "codex", "--id", "sess-big", "--full"); strings.Count(out, "GET /health") != 200 {
+		t.Error("the named command does not print the whole text")
 	}
 	if err := Run(context.Background(), []string{"fork", "codex", "--into", "claude", "--full"}, roots, nil, nil, nil, "test", cwd, nil, &o, &e); err != nil {
 		t.Fatalf("fork --into --full error: %v (stderr: %s)", err, e.String())
