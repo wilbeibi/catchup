@@ -761,7 +761,17 @@ func forkInto(ctx context.Context, src session.Source, cmd Command, launchDir st
 	// Without this, an agent that finds the work already done goes on to extend it.
 	lead += " If the last request is already done in the current files, say so and stop; do not extend it."
 	if !cmd.Full {
-		thread = clampEntries(thread, "")
+		clamped := clampEntries(thread, "")
+		// The marker says to rerun with --full, but the seeded agent never ran
+		// anything. clampEntries copies the entries only when it cut one.
+		if len(clamped.Entries) > 0 && &clamped.Entries[0] != &thread.Entries[0] {
+			full := fmt.Sprintf("catchup %s --id %s --full", src.Ref.Provider, src.Ref.SessionID)
+			if len(cmd.Show) > 0 {
+				full += " --show tools"
+			}
+			lead += " Long messages are cut where marked elided; `" + full + "` prints them whole."
+		}
+		thread = clamped
 	}
 	var buf bytes.Buffer
 	if err := render.Thread(&buf, thread, session.FormatAgent); err != nil {
