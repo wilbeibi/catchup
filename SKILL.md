@@ -19,6 +19,7 @@ catchup <agent> --show tools       # include recorded tool calls (agy, claude, c
 catchup --all-dirs -q "topic"      # search all directories and agents
 catchup <agent> --list             # recent sessions here
 catchup <agent> -q "topic"         # a listing, not a session read; read a hit by the --id it shows
+                                   # several words match only as one phrase: start with one word
 catchup <agent>/3                  # the 3rd newest
 catchup <agent>/3 -q "topic"       # 3rd newest match for "topic", only the exchanges about it
 catchup <agent> --id <id>          # an exact session id; the only safe way to open a search hit whole
