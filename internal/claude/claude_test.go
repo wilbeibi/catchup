@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +229,42 @@ func TestHarnessWrittenUserRecordsDropped(t *testing.T) {
 		if strings.Contains(th.VisibleText(), gone) {
 			t.Errorf("harness text %q survived into the timeline", gone)
 		}
+	}
+}
+
+// Claude Code writes a recap while the user is away (record shape from 2.1.358).
+// It is its own kind, so nobody takes it for a reply. Other system records,
+// whatever their content holds, stay off the timeline.
+func TestAwaySummaryIsRecap(t *testing.T) {
+	const log = `{"type":"user","sessionId":"sess-r","timestamp":"2026-12-20T10:00:00Z","message":{"role":"user","content":"add a login page"}}
+{"type":"system","subtype":"away_summary","isMeta":false,"sessionId":"sess-r","timestamp":"2026-12-20T10:05:00Z","content":"Login page (v2) is done. Next: tests. (turn off recaps in /config)"}
+{"type":"system","subtype":"away_summary","isMeta":false,"sessionId":"sess-r","timestamp":"2026-12-20T10:06:00Z","content":"Tests pass (all 12)"}
+{"type":"system","subtype":"away_summary","isSidechain":true,"sessionId":"sess-r","timestamp":"2026-12-20T10:07:00Z","content":"a subagent's"}
+{"type":"system","subtype":"local_command","sessionId":"sess-r","timestamp":"2026-12-20T10:08:00Z","content":42}
+{"type":"assistant","sessionId":"sess-r","timestamp":"2026-12-20T10:09:00Z","message":{"role":"assistant","content":"all done"}}
+`
+	root := t.TempDir()
+	writeTranscript(t, root, "-proj", "sess-r", log, time.Now())
+	src, err := New().Resolve(context.Background(), session.Roots{Claude: root}, "sess-r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, err := New().Read(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range th.Entries {
+		got = append(got, e.Kind+": "+e.Text)
+	}
+	want := []string{
+		"message: add a login page",
+		"recap: Login page (v2) is done. Next: tests.",
+		"recap: Tests pass (all 12)",
+		"message: all done",
+	}
+	if !slices.Equal(got, want) || len(th.Warnings) > 0 {
+		t.Errorf("got %q (warnings %q), want %q", got, th.Warnings, want)
 	}
 }
 
