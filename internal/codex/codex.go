@@ -366,7 +366,7 @@ func evalFile(fi fileInfo, opts session.ListOptions, titles map[string]string, t
 		}
 	}
 
-	if !opts.Listable(&t) {
+	if t.Source.Metadata["relationship"] == "internal" || !opts.Listable(&t) {
 		return session.Summary{}, false
 	}
 	enrich(&t.Source, titles)
@@ -437,6 +437,9 @@ type codexMeta struct {
 	Cwd           string          `json:"cwd"`
 	CliVersion    string          `json:"cli_version"`
 	ModelProvider string          `json:"model_provider"`
+	HistoryBase   struct {
+		RolloutID string `json:"thread_id"` // ends a rollout's file name; not always a session id
+	} `json:"history_base"`
 }
 
 type codexMessage struct {
@@ -543,7 +546,8 @@ func parseThread(fi fileInfo, r io.Reader) session.Thread {
 	var warnings []string
 	var unknown session.UnknownTypes
 	pendingCompactEvents := 0
-	haveMessage := false
+	haveMeta, haveMessage := false, false
+	asked := map[string]codexQuestions{} // by call id
 
 	// Decode to io.EOF rather than loop on More: the encoding/json of Go 1.26
 	// returns false from More on a read error, such as a corrupt .zst, so the
@@ -562,8 +566,13 @@ func parseThread(fi fileInfo, r io.Reader) session.Thread {
 		switch line.Type {
 		case "session_meta":
 			var m codexMeta
-			if json.Unmarshal(line.Payload, &m) == nil {
+			// A forked subagent's rollout repeats its parent's meta after its own.
+			if !haveMeta && json.Unmarshal(line.Payload, &m) == nil {
+				haveMeta = true
 				applyMeta(&src, m)
+				if id := m.HistoryBase.RolloutID; id != "" {
+					warnings = append(warnings, "earlier turns are missing: Codex keeps them in another file, rollout-*"+id+".jsonl*")
+				}
 			}
 
 		case "compacted":
@@ -595,8 +604,11 @@ func parseThread(fi fileInfo, r io.Reader) session.Thread {
 				haveMessage = true
 			case "custom_tool_call", "function_call", "tool_search_call", "web_search_call":
 				entries = append(entries, toolCall(line.Payload, ts))
-			case "agent_message", "custom_tool_call_output", "function_call_output", "reasoning", "tool_search_output":
-				// Model scratch work and tool plumbing represented elsewhere.
+				entries = append(entries, question(asked, line.Payload, ts)...)
+			case "function_call_output":
+				entries = append(entries, question(asked, line.Payload, ts)...)
+			case "additional_tools", "agent_message", "configuration_update", "custom_tool_call_output", "reasoning", "tool_search_output":
+				// Model scratch work, settings, and tool plumbing represented elsewhere.
 			default:
 				unknown.Add("response_item/" + ptype)
 			}
@@ -622,6 +634,7 @@ func parseThread(fi fileInfo, r io.Reader) session.Thread {
 				if e, ok := failedCommand(line.Payload, ts); ok {
 					entries = append(entries, e)
 				}
+				entries = append(entries, question(asked, line.Payload, ts)...)
 			case "agent_reasoning", "entered_review_mode", "exec_command_end", "exited_review_mode", "image_generation_end",
 				"mcp_tool_call_end", "patch_apply_end", "sub_agent_activity", "task_complete", "task_started",
 				"thread_rolled_back", "thread_settings_applied", "token_count", "turn_aborted", "web_search_end":
@@ -729,6 +742,9 @@ func applyMeta(src *session.Source, m codexMeta) {
 		if origin.Subagent.ThreadSpawn.Role != "" {
 			src.Metadata["agent_role"] = origin.Subagent.ThreadSpawn.Role
 		}
+	} else if bytes.HasPrefix(m.Source, []byte(`{"subagent":`)) {
+		// Codex's own session, such as the guardian that reviews commands. Lists skip it.
+		src.Metadata["relationship"] = "internal"
 	}
 
 	if m.ID != "" {
@@ -780,6 +796,70 @@ func failedCommand(raw json.RawMessage, ts time.Time) (session.Entry, bool) {
 	}
 	text += fmt.Sprintf("exit status %d", *p.Item.ExitCode)
 	return session.Failure(p.Item.Type, p.Item.Command, text, ts), true
+}
+
+// codexQuestions are the arguments of a request_user_input call.
+type codexQuestions struct {
+	Questions []struct {
+		ID       string `json:"id"`
+		Question string `json:"question"`
+	} `json:"questions"`
+}
+
+// codexAnswers is what the user picked, by question id.
+type codexAnswers map[string]struct {
+	Answers []string `json:"answers"`
+}
+
+// text puts each question's answers under it.
+func (q codexQuestions) text(picked codexAnswers) string {
+	var lines []string
+	for _, one := range q.Questions {
+		lines = append(append(lines, one.Question), picked[one.ID].Answers...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// question reads the records in which Codex asks the user something, and the
+// user's reply: a request_user_input call and its output, or, when Codex does
+// not wait, an item_completed message with questions. It returns at most one entry.
+func question(asked map[string]codexQuestions, raw json.RawMessage, ts time.Time) []session.Entry {
+	if len(asked) == 0 && !bytes.Contains(raw, []byte("questions")) {
+		return nil // nearly every record; decoding them all slows a listing
+	}
+	var r struct {
+		Name   string `json:"name"`
+		CallID string `json:"call_id"`
+		Args   string `json:"arguments"`
+		Output string `json:"output"`
+		Item   struct {
+			Questions []struct{} `json:"questions"`
+			Content   []struct {
+				Text string `json:"text"` // spells out the questions and options
+			} `json:"content"`
+		} `json:"item"`
+	}
+	json.Unmarshal(raw, &r) // other records reuse these names with other shapes
+	var text string
+	if len(r.Item.Questions) > 0 && len(r.Item.Content) > 0 {
+		text = r.Item.Content[0].Text
+	} else if r.Name == "request_user_input" {
+		var q codexQuestions
+		json.Unmarshal([]byte(r.Args), &q)
+		asked[r.CallID] = q
+		text = q.text(nil)
+	} else if q, ok := asked[r.CallID]; ok {
+		var reply struct {
+			Answers codexAnswers `json:"answers"`
+		}
+		if json.Unmarshal([]byte(r.Output), &reply); len(reply.Answers) > 0 {
+			return []session.Entry{session.Answer(nil, q.text(reply.Answers), ts)}
+		}
+	}
+	if text == "" {
+		return nil
+	}
+	return []session.Entry{{Kind: session.KindMessage, Role: session.RoleAssistant, Text: text, Time: ts}}
 }
 
 // toolCall converts a response item the model spent on a tool. Codex spells the
@@ -861,10 +941,11 @@ func joinContent(m codexMessage) string {
 	return strings.Join(parts, "\n")
 }
 
-// injectionTags wrap the environment, project context, and interrupt notices
-// Codex feeds in as user turns.
+// injectionTags wrap the environment, project context, app state, and interrupt
+// notices Codex feeds in as user turns.
 var injectionTags = []string{"INSTRUCTIONS", "skill", "user_instructions", "environment_context", "system-reminder",
-	"recommended_plugins", "turn_aborted"}
+	"recommended_plugins", "turn_aborted", "codex_internal_context", "hook_prompt",
+	"external_codex_apps_open_page", "external_codex_apps_writing_block_edits"}
 
 // isInjectedUserText reports whether a user message is environment/context that
 // Codex injects as a user turn rather than something the person typed: the
@@ -897,6 +978,9 @@ func isInjectedUserText(s string) bool {
 func trimEnvelope(t string) (string, bool) {
 	for _, tag := range injectionTags {
 		open, closing := "<"+tag+">", "</"+tag+">"
+		if tag == "codex_internal_context" || tag == "hook_prompt" {
+			open = "<" + tag + " " // these two carry attributes
+		}
 		if !strings.HasPrefix(t, open) {
 			continue
 		}

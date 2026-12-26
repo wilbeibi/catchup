@@ -266,10 +266,13 @@ func readThread(fi fileInfo) (session.Thread, error) {
 			continue
 		case "file-history-snapshot", "file-history-delta":
 			continue // the edits the agent made
-		case "bridge-session", "fork-context-ref", "pr-link", "frame-link":
+		case "bridge-session", "derived-from", "fork-context-ref", "pr-link", "frame-link":
 			continue // pointers to other sessions and surfaces
 		case "atis-latch", "artifact-comment-monitor", "artifact-autoreact-ledger":
 			continue // ledgers for host features that outlive one turn
+		case "api-request", "api-request-blob", "api-request-route", "api-request-shape", "call-started",
+			"tools-used", "data-flow-records", "data-flow-incomplete", "session-owner":
+			continue // logs of API requests and tool use, and the account
 		default:
 			unknown.Add(line.Type)
 			continue
@@ -330,8 +333,10 @@ func readThread(fi fileInfo) (session.Thread, error) {
 		if role == "" {
 			continue
 		}
-		if role == session.RoleUser && (local || harnessOnly(text)) {
-			continue // a user record the harness wrote itself, or a local command
+		if role == session.RoleUser {
+			if text = userText(text); local || text == "" {
+				continue // a user record the harness wrote itself, or a local command
+			}
 		}
 		if called < 0 {
 			called = len(entries)
@@ -451,28 +456,27 @@ var harnessWrappers = map[string]bool{
 	"system-reminder": true, "task-notification": true,
 }
 
-// harnessOnly reports whether a user message is nothing but harness wrappers.
-// One record can carry several in a row. A wrapper with no closing tag is not
-// one the harness wrote, so the record is kept.
+// userText is what a user record says once the harness's part is read off:
+// nothing when the record is only harness wrappers, of which it can carry
+// several in a row. A wrapper with no closing tag is not one the harness wrote.
 //
-// Nothing but: a record that still says something once its wrappers are read
-// off is kept whole, text and wrappers together. Every injected record in the
-// corpus this was measured against is wrapper-only, so trimming a mixed one
-// would buy no quiet while risking the words of a user whose message happens to
-// open with <command-name> or a pasted reminder.
-func harnessOnly(text string) bool {
-	rest, seen := strings.TrimSpace(text), false
+// Before real text only a reminder is cut, because Claude Desktop saves its own
+// ahead of the typed prompt. Cutting the rest would risk the words of a user
+// whose message happens to open with <command-name>.
+func userText(text string) string {
+	rest := strings.TrimSpace(text)
 	for {
 		name, ok := openTag(rest)
 		if !ok || !harnessWrappers[name] {
-			return seen && rest == ""
+			return text
 		}
-		seen = true
 		_, end := session.IndexFold(rest, "</"+name+">")
 		if end < 0 {
-			return false
+			return text
 		}
-		rest = strings.TrimSpace(rest[end:])
+		if rest = strings.TrimSpace(rest[end:]); rest == "" || name == "system-reminder" {
+			text = rest
+		}
 	}
 }
 
