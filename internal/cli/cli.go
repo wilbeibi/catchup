@@ -62,8 +62,8 @@ RECAP — how much of the session (default: all of it)
 
 FIND — which session (default: newest here)
   --list              list recent sessions here, across every agent
-  -q, --query <text>  search by keyword (implies --list); with --id or a
-                      rank, read the exchanges holding it
+  -q, --query <text>  search for a word or an exact phrase (implies --list);
+                      with --id or a rank, read the exchanges holding it
   <agent>/<rank>      the Nth newest, e.g. codex/3; with -q, the Nth match
   --id <id>           an exact session id
   --all-dirs          search sessions across all directories
@@ -234,6 +234,9 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 		if err != nil {
 			return err
 		}
+		if len(summaries) == 0 {
+			hintWiderSearch(stderr, cmd, cwd)
+		}
 		if cmd.AllDirs {
 			return render.ListAcrossDirs(stdout, cmd.Target.Provider, summaries, cmd.Format)
 		}
@@ -317,10 +320,33 @@ func listAcross(ctx context.Context, roots session.Roots, cmd Command, cwd strin
 			fmt.Fprintln(stderr, "catchup:", err)
 		}
 	}
+	if len(merged) == 0 {
+		hintWiderSearch(stderr, cmd, cwd)
+	}
 	if cmd.AllDirs {
 		return render.ListAcrossDirs(stdout, "", merged, cmd.Format)
 	}
 	return render.List(stdout, "", merged, cmd.Format)
+}
+
+// hintWiderSearch says how a query that found nothing was narrowed. An empty
+// listing otherwise reads as "that session does not exist", when it is often
+// under another agent or directory.
+func hintWiderSearch(w io.Writer, cmd Command, cwd string) {
+	query := cmd.Target.Query
+	if query == "" {
+		return
+	}
+	if cmd.Target.Provider != "" || cwd != "" {
+		scope := strings.TrimSpace(cmd.Target.Provider + " sessions")
+		if cwd != "" {
+			scope += " in " + cwd
+		}
+		fmt.Fprintf(w, "catchup: searched only %s; to search everything: catchup --all-dirs -q %q\n", scope, query)
+	}
+	if len(strings.Fields(query)) > 1 {
+		fmt.Fprintln(w, "catchup: -q matches the words together, as one phrase; try a single word")
+	}
 }
 
 // announceFork names the session a fork is about to continue. The source is

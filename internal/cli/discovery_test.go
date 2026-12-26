@@ -181,3 +181,38 @@ func TestAmpLocalDiscoveryAndRead(t *testing.T) {
 		t.Fatal("Amp native resume should be unsupported")
 	}
 }
+
+// A search that finds nothing says what it left out, on stderr so stdout stays
+// the listing. With nothing left out there is nothing to say.
+func TestSearchMissNamesItsScope(t *testing.T) {
+	roots := codexPairRoot(t)
+	cwd := fxDir("/home/u/src/proj")
+	const phrase = "one phrase"
+	wider := func(scope, query string) string {
+		return "searched only " + scope + "; to search everything: catchup --all-dirs -q " + query
+	}
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"codex", "-q", "zebra"}, []string{wider("codex sessions in "+cwd, `"zebra"`)}},
+		{[]string{"-q", "zebra"}, []string{wider("sessions in "+cwd, `"zebra"`)}},
+		{[]string{"codex", "--all-dirs", "-q", "zebra crossing"}, []string{wider("codex sessions", `"zebra crossing"`), phrase}},
+		{[]string{"--all-dirs", "-q", "zebra crossing"}, []string{phrase}},
+		{[]string{"--all-dirs", "-q", "zebra"}, nil},
+		{[]string{"codex", "-q", "parser"}, nil}, // found
+	} {
+		var out, errOut bytes.Buffer
+		if err := Run(context.Background(), tc.args, roots, nil, nil, nil, "test", cwd, nil, &out, &errOut); err != nil {
+			t.Fatalf("Run(%v): %v", tc.args, err)
+		}
+		if got := strings.Count(errOut.String(), "\n"); got != len(tc.want) {
+			t.Errorf("Run(%v) stderr has %d lines, want %d:\n%s", tc.args, got, len(tc.want), errOut.String())
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(errOut.String(), w) {
+				t.Errorf("Run(%v) stderr = %q, want %q", tc.args, errOut.String(), w)
+			}
+		}
+	}
+}
