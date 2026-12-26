@@ -53,6 +53,8 @@ var Providers = []string{
 // the entry's text (when the agent's log records the summary at all).
 // KindBranch is a summary of an abandoned conversation branch; it truncates
 // nothing, so code that cuts at compaction seams must leave it alone.
+// KindRecap is a status note the agent wrote on its own while the user was away.
+// It is not a reply, and later turns can overtake it.
 // KindFailure is a tool result the agent's own log marks failed — the world
 // saying no to something the assistant tried. Successful tool results never
 // become Entries, since the assistant's next words already carry what they
@@ -64,6 +66,7 @@ const (
 	KindMessage  = "message"
 	KindCompact  = "compact"
 	KindBranch   = "branch"
+	KindRecap    = "recap"
 	KindFailure  = "failure"
 	KindStop     = "stop"
 	KindToolCall = "tool_call"
@@ -129,8 +132,8 @@ type Source struct {
 }
 
 // Entry is one visible item on the conversation timeline. Kind is KindMessage,
-// KindCompact, KindBranch, KindFailure, KindStop, or KindToolCall; for messages, Role
-// is RoleUser or RoleAssistant. Successful tool results (bar Answer), reasoning,
+// KindCompact, KindBranch, KindRecap, KindFailure, KindStop, or KindToolCall; for
+// messages, Role is RoleUser or RoleAssistant. Successful tool results (bar Answer), reasoning,
 // and bookkeeping never become Entries; a tool result the log marks failed does,
 // as a KindFailure whose Text is what came back. Provider API errors become
 // KindStop entries so their text cannot be mistaken for assistant speech.

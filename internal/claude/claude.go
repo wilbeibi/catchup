@@ -22,6 +22,9 @@
 // running turn: it is recorded as a queued_command attachment and, unlike one
 // sent between turns, as no user record (seen in 2.1.219 to 2.1.358).
 //
+// A system/away_summary record becomes a recap entry: the note Claude Code
+// writes while the user is away (seen in 2.1.329 to 2.1.358).
+//
 // Ignored by default: successful tool_result, thinking, queue/mode/
 // permission bookkeeping, file-history snapshots, last-prompt, subagent
 // (isSidechain) and injected (isMeta) entries, user records the harness wrote
@@ -167,6 +170,8 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 
 type claudeLine struct {
 	Type              string          `json:"type"`
+	Subtype           string          `json:"subtype"` // system
+	Content           json.RawMessage `json:"content"` // system: usually a string
 	SessionID         string          `json:"sessionId"`
 	Cwd               string          `json:"cwd"`
 	GitBranch         string          `json:"gitBranch"`
@@ -255,7 +260,12 @@ func readThread(fi fileInfo) (session.Thread, error) {
 		switch line.Type {
 		case "user", "assistant":
 			// The conversation; read below.
-		case "system", "mode", "permission-mode", "queue-operation", "last-prompt",
+		case "system":
+			if text := recap(line); text != "" {
+				entries = append(entries, session.Entry{Kind: session.KindRecap, Text: text, Time: session.ParseTime(line.Timestamp)})
+			}
+			continue
+		case "mode", "permission-mode", "queue-operation", "last-prompt",
 			"cost-state", "started", "result", "summary", "ai-title", "custom-title", "agent-name":
 			continue // session bookkeeping, UI state, and names
 		case "attachment":
@@ -359,6 +369,19 @@ func queuedMessage(line claudeLine) string {
 		return ""
 	}
 	return extractText(a.Prompt)
+}
+
+// recap is the text of an away_summary record without the settings hint Claude
+// Code puts after it, or "" for any other record.
+func recap(line claudeLine) string {
+	if line.Subtype != "away_summary" || line.IsSidechain {
+		return ""
+	}
+	text := strings.TrimSpace(extractText(line.Content))
+	if i := strings.LastIndex(text, "("); i >= 0 && strings.HasSuffix(text, " recaps in /config)") {
+		text = strings.TrimSpace(text[:i])
+	}
+	return text
 }
 
 func newSource(fi fileInfo) session.Source {

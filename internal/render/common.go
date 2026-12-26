@@ -97,6 +97,8 @@ func entryLabel(e session.Entry) string {
 		return "compact"
 	case e.Kind == session.KindBranch:
 		return "branch"
+	case e.Kind == session.KindRecap:
+		return "recap"
 	case e.Kind == session.KindFailure:
 		if e.Tool == "" {
 			return "failure"
