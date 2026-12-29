@@ -18,9 +18,19 @@
 // the result names its own tool. Successful results are not on the timeline,
 // except the reply to the ask_user_question extension tool, which is a user turn.
 //
-// Ignored by default: toolCall content blocks, successful toolResult
-// messages, thinking blocks, labels, custom entries and messages, and token
-// usage.
+// toolCall blocks become tool-call entries, except in a reply that ended in
+// "error" or "aborted" (the user's Esc): pi never ran those. An "error" is also
+// a stop entry, even where pi went on to retry by itself.
+//
+// A user message was typed mid-turn if it comes between a tool result and the
+// next reply, or after the context_edit that hides a failed reply, which pi
+// writes before it waits to retry. One sent after a run that ended at such a
+// point (pi was killed, the wait was cancelled) looks the same.
+//
+// Ignored by default: successful toolResult messages, thinking blocks, labels,
+// custom entries and messages, and token usage.
+//
+// Checked against pi 1.12.0 and pi-subagents 0.91.0.
 package piagent
 
 import (
@@ -47,7 +57,7 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
-	files, err := sessionFiles(roots.PiAgent)
+	files, err := sessionFiles(roots.PiAgent, id != "")
 	if err != nil {
 		return session.Source{}, err
 	}
@@ -88,9 +98,10 @@ type fileInfo struct {
 	mod  time.Time
 }
 
-// sessionFiles returns every Pi JSONL session under <root>/sessions, newest
-// first. Pi stores sessions one directory per cwd, so this walks recursively.
-func sessionFiles(root string) ([]fileInfo, error) {
+// sessionFiles returns the Pi JSONL sessions under <root>/sessions, newest
+// first. Pi stores sessions one directory per cwd and lists nothing below that,
+// where pi-subagents keeps its runs; nested adds those.
+func sessionFiles(root string, nested bool) ([]fileInfo, error) {
 	dir := filepath.Join(root, "sessions")
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -98,6 +109,9 @@ func sessionFiles(root string) ([]fileInfo, error) {
 	var files []fileInfo
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
+			return nil
+		}
+		if rel, _ := filepath.Rel(dir, p); !nested && strings.Count(rel, string(filepath.Separator)) > 1 {
 			return nil
 		}
 		if info, e := d.Info(); e == nil {
@@ -125,7 +139,7 @@ func findByID(files []fileInfo, id string, requireNameHit bool) (session.Source,
 // --- listing ----------------------------------------------------------------
 
 func listSessions(root string, opts session.ListOptions) ([]session.Summary, error) {
-	files, err := sessionFiles(root)
+	files, err := sessionFiles(root, false)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +156,7 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 			}
 		}
 		t, err := readThread(fi)
-		if err != nil || len(t.Entries) == 0 {
+		if err != nil || !opts.Listable(&t) {
 			continue
 		}
 		if !opts.Matches(t) {
@@ -181,9 +195,11 @@ type piMessage struct {
 	Timestamp  int64           `json:"timestamp"`
 	Provider   string          `json:"provider"`
 	Model      string          `json:"model"`
-	ToolCallID string          `json:"toolCallId"` // toolResult
-	ToolName   string          `json:"toolName"`   // toolResult
-	IsError    bool            `json:"isError"`    // toolResult
+	ToolCallID string          `json:"toolCallId"`   // toolResult
+	ToolName   string          `json:"toolName"`     // toolResult
+	IsError    bool            `json:"isError"`      // toolResult
+	StopReason string          `json:"stopReason"`   // assistant
+	Error      string          `json:"errorMessage"` // assistant, with stopReason "error"
 	Content    json.RawMessage `json:"content"`
 }
 
@@ -223,10 +239,10 @@ func readThread(fi fileInfo) (session.Thread, error) {
 			break
 		}
 		switch line.Type {
-		case "session", "session_info", "message", "compaction", "branch_summary":
+		case "session", "session_info", "message", "compaction", "branch_summary", "context_edit":
 			// The header, the timeline, and the seams: read below.
-		case "model_change", "thinking_level_change", "custom", "custom_message", "label":
-			// Session bookkeeping — settings changes, extension state, labels.
+		case "model_change", "thinking_level_change", "custom", "custom_message", "label", "usage":
+			// Session bookkeeping — settings changes, extension state, labels, spending.
 		default:
 			unknown.Add(line.Type)
 		}
@@ -339,6 +355,8 @@ func pathEntries(path []piLine) []session.Entry {
 	var marks []piCompaction
 	at := map[string]int{}        // record id → where that record's entries begin
 	calls := map[string]piBlock{} // toolCall id → block, until its result arrives
+	atWork := false               // the agent has yet to reply to a tool result or to retry
+	stop := ""                    // how the last reply ended
 	for _, line := range path {
 		if line.ID != "" {
 			at[line.ID] = len(entries)
@@ -346,6 +364,7 @@ func pathEntries(path []piLine) []session.Entry {
 		switch line.Type {
 		case "message":
 			if line.Message.Role == "toolResult" {
+				atWork = true
 				call := calls[line.Message.ToolCallID]
 				delete(calls, line.Message.ToolCallID)
 				if line.Message.IsError {
@@ -355,14 +374,25 @@ func pathEntries(path []piLine) []session.Entry {
 				}
 				continue
 			}
+			atWork = atWork && line.Message.Role != session.RoleAssistant
+			if e, ok := messageEntry(line); ok {
+				e.MidTurn = atWork
+				entries = append(entries, e)
+			}
+			stop = line.Message.StopReason
 			for _, b := range decodeBlocks(line.Message.Content) {
 				if b.Type == "toolCall" && b.ID != "" {
 					calls[b.ID] = b
+					if stop != "error" && stop != "aborted" {
+						entries = append(entries, session.ToolCall(b.Name, b.Arguments, messageTime(line)))
+					}
 				}
 			}
-			if e, ok := messageEntry(line); ok {
-				entries = append(entries, e)
+			if stop == "error" {
+				entries = append(entries, session.Entry{Kind: session.KindStop, Reason: stop, Text: line.Message.Error, Time: messageTime(line)})
 			}
+		case "context_edit":
+			atWork = atWork || stop == "error"
 		case "compaction":
 			marks = append(marks, piCompaction{line: line, pos: len(entries)})
 		case "branch_summary":
