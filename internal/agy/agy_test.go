@@ -334,6 +334,14 @@ func TestReadToolCallsFailuresStopsAndModel(t *testing.T) {
 {"step_index":8,"source":"MODEL","type":"GENERIC","status":"CANCELED","created_at":"2026-11-22T12:00:09Z","content":"Created At: 2026-11-22T12:00:09Z\nCompleted At: 2026-11-22T12:00:10Z\nStep was canceled"}
 {"step_index":4,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"DONE","created_at":"2026-11-22T12:00:04Z","error":"The model API is currently overloaded.","error_code":429,"content":""}
 {"step_index":5,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"DONE","created_at":"2026-11-22T12:00:05Z","content":"Error: model output error"}
+{"step_index":9,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-22T12:01:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"go test ./..."}},{"name":"run_command","args":{"CommandLine":"git status"}}]}
+{"step_index":10,"source":"MODEL","type":"GENERIC","status":"DONE","exit_code":1,"created_at":"2026-11-22T12:01:05Z","content":"Created At: 2026-11-22T04:01:05-08:00\nCompleted At: 2026-11-22T04:01:50-08:00\nCommand exited with code 1.\n\nCommand output:\nFAIL"}
+{"step_index":11,"source":"MODEL","type":"GENERIC","status":"DONE","exit_code":0,"created_at":"2026-11-22T12:01:06Z","content":"Created At: 2026-11-22T04:01:06-08:00\nCompleted At: 2026-11-22T04:01:07-08:00\nCommand exited with code 0."}
+{"step_index":12,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-22T12:01:30Z","content":"<USER_REQUEST>\nskip the slow ones\n</USER_REQUEST>"}
+{"step_index":13,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-22T12:01:51Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"npm run dev"}}]}
+{"step_index":14,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-11-22T12:01:55Z","content":"Created At: 2026-11-22T04:01:55-08:00\nTool is running as a background task with task id: conv-diag/task-14"}
+{"step_index":15,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-22T12:01:53Z","content":"<USER_REQUEST>\non port 4000\n</USER_REQUEST>"}
+{"step_index":16,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-22T12:05:00Z","content":"<USER_REQUEST>\nnow write the notes\n</USER_REQUEST>"}
 `, now)
 
 	p := New()
@@ -361,14 +369,23 @@ func TestReadToolCallsFailuresStopsAndModel(t *testing.T) {
 		{Kind: session.KindToolCall, Tool: "ask_question", Input: `{"questions":[{"question":"Push?","options":["Yes","No"]},{"question":"Where to?","options":["origin"]}]}`},
 		{Kind: session.KindToolCall, Tool: "ask_question", Input: `{"questions":[{"question":"Tag it?","options":["Yes","No"]}]}`},
 		// The log numbers the answers and drops the questions; a canceled one has none.
-		{Kind: session.KindMessage, Role: session.RoleUser, Text: "Push?\nWhere to?\nA1: Yes\nA2: origin"},
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "Push?\nWhere to?\nA1: Yes\nA2: origin", MidTurn: true},
+		{Kind: session.KindToolCall, Tool: "run_command", Input: `{"CommandLine":"go test ./..."}`},
+		{Kind: session.KindToolCall, Tool: "run_command", Input: `{"CommandLine":"git status"}`},
+		{Kind: session.KindFailure, Role: session.RoleTool, Tool: "run_command", Input: `{"CommandLine":"go test ./..."}`, Text: "Created At: 2026-11-22T04:01:05-08:00\nCompleted At: 2026-11-22T04:01:50-08:00\nCommand exited with code 1.\n\nCommand output:\nFAIL"},
+		// Typed while the tests ran, and before the server went to the background.
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "skip the slow ones", MidTurn: true},
+		{Kind: session.KindToolCall, Tool: "run_command", Input: `{"CommandLine":"npm run dev"}`},
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "on port 4000", MidTurn: true},
+		// No reply came, but the run was over: a request of its own.
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "now write the notes"},
 	}
 	if len(thread.Entries) != len(want) {
 		t.Fatalf("got %d entries, want %d: %+v", len(thread.Entries), len(want), thread.Entries)
 	}
 	for i, w := range want {
 		g := thread.Entries[i]
-		if g.Kind != w.Kind || g.Role != w.Role || g.Tool != w.Tool || g.Input != w.Input || g.Reason != w.Reason || g.Text != w.Text {
+		if g.Kind != w.Kind || g.Role != w.Role || g.Tool != w.Tool || g.Input != w.Input || g.Reason != w.Reason || g.Text != w.Text || g.MidTurn != w.MidTurn {
 			t.Errorf("entry %d = %+v, want %+v", i, g, w)
 		}
 	}
@@ -454,5 +471,26 @@ func TestSummariesDBMetadataSubagentsAndSlashCommands(t *testing.T) {
 	}
 	if slash.Metadata["title"] != "continue" || slash.Metadata["cwd"] != "/home/u/vault" {
 		t.Errorf("slash metadata = %+v, want title=continue cwd=/home/u/vault", slash.Metadata)
+	}
+
+	// The index above is an old one. Newer agy adds a column in place and marks
+	// headless runs in it. Across directories they show only if nothing else does.
+	index, err := sql.Open("sqlite", filepath.Join(root, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer index.Close()
+	if _, err := index.Exec(`ALTER TABLE conversation_summaries ADD COLUMN non_top_level NUMERIC NOT NULL DEFAULT 0;
+UPDATE conversation_summaries SET non_top_level = 1 WHERE conversation_id IN ('conv-headless', 'conv-child')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ cwd, query, want string }{
+		{"", "", "conv-slash"},
+		{"", "architecture", "conv-headless"},
+		{wantCwd, "", "conv-headless"},
+	} {
+		if got, err := p.List(ctx, roots, session.ListOptions{Cwd: tc.cwd, Query: tc.query}); err != nil || len(got) != 1 || got[0].Ref.SessionID != tc.want {
+			t.Errorf("list %+v = %+v, err=%v", tc, got, err)
+		}
 	}
 }
