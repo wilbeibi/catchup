@@ -11,6 +11,12 @@
 // in place from .jsonl to .jsonl.zst and materializes them back on append; when
 // both coexist during a transition, plain .jsonl takes precedence.
 //
+// A fork or a revert writes only its own turns. Its session_meta.history_base
+// names the rollout holding the earlier ones and the byte they end at, counted
+// in decoded JSONL — codex-rs/thread-store/src/local/rollout_lineage.rs
+// (observed on codex-cli 0.180.0). Read follows it; List shows a session's own
+// turns, since a search finds the earlier ones in the session that wrote them.
+//
 // Useful records: session_meta.payload.{id,cwd,timestamp,cli_version,
 // model_provider} for metadata; response_item.payload with type=message and
 // role user/assistant, content types input_text and output_text, for the
@@ -47,6 +53,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -100,14 +107,21 @@ func (p *Provider) Read(ctx context.Context, src session.Source) (session.Thread
 	if err != nil {
 		return session.Thread{}, err
 	}
-	t, err := readThread(fileInfo{path: src.Path, mod: info.ModTime()}, nil)
+	fi := fileInfo{path: src.Path, mod: info.ModTime()}
+	rollouts, closeAll, err := openHistory(fi.path)
+	defer closeAll()
 	if err != nil {
+		return session.Thread{}, err
+	}
+	t := parseThread(fi, rollouts...)
+	// parseThread described the oldest rollout, which can belong to another session.
+	if t.Source, err = readMeta(fi, nil); err != nil {
 		return t, err
 	}
 	for k, v := range src.Metadata {
 		t.Source.Metadata[k] = v
 	}
-	return t, err
+	return t, nil
 }
 
 func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.ListOptions) ([]session.Summary, error) {
@@ -122,9 +136,13 @@ type fileInfo struct {
 }
 
 // sessionFiles returns every rollout file under <root>/sessions, newest first.
-// Plain .jsonl wins when its .jsonl.zst sibling is also present.
 func sessionFiles(root string) ([]fileInfo, error) {
-	dir := filepath.Join(root, "sessions")
+	return rolloutFiles(filepath.Join(root, "sessions"))
+}
+
+// rolloutFiles returns every rollout file under dir, newest first.
+// Plain .jsonl wins when its .jsonl.zst sibling is also present.
+func rolloutFiles(dir string) ([]fileInfo, error) {
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -439,6 +457,7 @@ type codexMeta struct {
 	ModelProvider string          `json:"model_provider"`
 	HistoryBase   struct {
 		RolloutID string `json:"thread_id"` // ends a rollout's file name; not always a session id
+		End       int64  `json:"end_byte_offset"`
 	} `json:"history_base"`
 }
 
@@ -501,6 +520,57 @@ func openRollout(path string, dec *zstd.Decoder) (io.Reader, func(), error) {
 	}, nil
 }
 
+// openHistory opens path and the rollouts its history continues from, oldest
+// first. It stops at one it cannot find or open; the oldest rollout it returns
+// then still names that one, which is what parseThread warns about.
+func openHistory(path string) (rollouts []io.Reader, closeAll func(), err error) {
+	var closers []func()
+	closeAll = func() {
+		for _, c := range closers {
+			c()
+		}
+	}
+	home := filepath.Join(filepath.Dir(path), "..", "..", "..", "..") // path is sessions/YYYY/MM/DD/<file>
+	var end int64
+	for seen := map[string]bool{}; path != "" && !seen[path]; {
+		seen[path] = true
+		r, closeFn, err := openRollout(path, nil)
+		if err != nil {
+			if rollouts == nil {
+				return nil, closeAll, err
+			}
+			break
+		}
+		closers = append(closers, closeFn)
+		var head bytes.Buffer // what decodeMeta consumed, to be read again
+		m, _ := decodeMeta(io.TeeReader(r, &head))
+		r = io.MultiReader(&head, r)
+		if rollouts != nil {
+			r = io.LimitReader(r, end)
+		}
+		rollouts = append(rollouts, r)
+		path, end = findRollout(home, m.HistoryBase.RolloutID), m.HistoryBase.End
+	}
+	slices.Reverse(rollouts)
+	return rollouts, closeAll, nil
+}
+
+// findRollout returns the file a rollout id names, archived or not, or "".
+func findRollout(home, id string) string {
+	if id == "" {
+		return ""
+	}
+	for _, dir := range []string{"sessions", "archived_sessions"} {
+		files, _ := rolloutFiles(filepath.Join(home, dir))
+		for _, fi := range files {
+			if strings.HasSuffix(strings.TrimSuffix(fi.path, ".zst"), id+".jsonl") {
+				return fi.path
+			}
+		}
+	}
+	return ""
+}
+
 // readMeta reads only the session_meta (first record) and returns a located
 // Source without parsing the timeline.
 func readMeta(fi fileInfo, dec *zstd.Decoder) (session.Source, error) {
@@ -514,6 +584,13 @@ func readMeta(fi fileInfo, dec *zstd.Decoder) (session.Source, error) {
 
 func parseMeta(fi fileInfo, r io.Reader) session.Source {
 	src := newSource(fi)
+	if m, ok := decodeMeta(r); ok {
+		applyMeta(&src, m)
+	}
+	return src
+}
+
+func decodeMeta(r io.Reader) (m codexMeta, ok bool) {
 	dec := json.NewDecoder(r)
 	for dec.More() {
 		var line codexLine
@@ -521,14 +598,11 @@ func parseMeta(fi fileInfo, r io.Reader) session.Source {
 			break
 		}
 		if line.Type == "session_meta" {
-			var m codexMeta
-			if json.Unmarshal(line.Payload, &m) == nil {
-				applyMeta(&src, m)
-			}
-			break
+			ok = json.Unmarshal(line.Payload, &m) == nil
+			return m, ok
 		}
 	}
-	return src
+	return m, false
 }
 
 func readThread(fi fileInfo, dec *zstd.Decoder) (session.Thread, error) {
@@ -540,7 +614,9 @@ func readThread(fi fileInfo, dec *zstd.Decoder) (session.Thread, error) {
 	return parseThread(fi, r), nil
 }
 
-func parseThread(fi fileInfo, r io.Reader) session.Thread {
+// parseThread reads rollouts, oldest first, as one session. Damage in one ends
+// only that one, so it cannot cost the turns written after it.
+func parseThread(fi fileInfo, rollouts ...io.Reader) session.Thread {
 	src := newSource(fi)
 	var entries, fallback []session.Entry
 	var warnings []string
@@ -552,14 +628,18 @@ func parseThread(fi fileInfo, r io.Reader) session.Thread {
 	// Decode to io.EOF rather than loop on More: the encoding/json of Go 1.26
 	// returns false from More on a read error, such as a corrupt .zst, so the
 	// failure would pass for a clean end of input.
-	dec := json.NewDecoder(r)
+	dec := json.NewDecoder(rollouts[0])
 	for {
 		var line codexLine
-		if err := dec.Decode(&line); err == io.EOF {
-			break
-		} else if err != nil {
-			warnings = append(warnings, session.ReadStopWarning(err))
-			break
+		if err := dec.Decode(&line); err != nil {
+			if err != io.EOF {
+				warnings = append(warnings, session.ReadStopWarning(err))
+			}
+			if rollouts = rollouts[1:]; len(rollouts) == 0 {
+				break
+			}
+			dec = json.NewDecoder(rollouts[0])
+			continue
 		}
 		ts := session.ParseTime(line.Timestamp)
 

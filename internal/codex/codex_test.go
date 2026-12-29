@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -304,6 +305,73 @@ func TestReadCompaction(t *testing.T) {
 		!strings.Contains(th.Warnings[1], "event_msg/user_post") || strings.Contains(th.Warnings[1], "token_usage_record") {
 		t.Errorf("warnings = %q, want one naming the file with the earlier turns and one naming the unrecognized outer and nested record types", th.Warnings)
 	}
+}
+
+// A fork or a revert writes only its own turns and names the rollout, and the
+// byte in it, that its history continues from. Record shapes are from
+// codex-cli 0.180.0. Here a fork continues a reverted session, whose file name
+// ends in its own rollout id, and that one continues an archived, cold session.
+func TestReadInheritedHistory(t *testing.T) {
+	home := t.TempDir()
+	user := func(text string) string {
+		return `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + text + `"}]}}` + "\n"
+	}
+	meta := func(id, base, kept string) string {
+		return fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":"/w/%s","history_mode":"paginated","history_base":{"thread_id":%q,"end_ordinal_exclusive":3,"end_byte_offset":%d}}}`+"\n", id, id, base, len(kept))
+	}
+	first := `{"type":"session_meta","payload":{"id":"first","cwd":"/w/first","history_mode":"paginated"}}` + "\n" + user("one") + user("two")
+	second := meta("second", "first", first) + user("three")
+	third := meta("third", "roll-2", second) +
+		`{"type":"compacted","payload":{"message":"","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"two"}]}]}}` + "\n" +
+		user("four")
+
+	cold := writeRollout(t, home, "rollout-2026-06-01T10-00-00-first.jsonl.zst", first+user("after the first cut"), time.Now())
+	archived := filepath.Join(home, "archived_sessions", filepath.Base(cold))
+	if err := os.Mkdir(filepath.Dir(archived), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(cold, archived); err != nil {
+		t.Fatal(err)
+	}
+	writeRollout(t, home, "rollout-2026-06-26T10-00-00-second_roll-2.jsonl", second+user("after the second cut"), time.Now())
+	writeRollout(t, home, "rollout-2026-06-26T11-00-00-third.jsonl", third, time.Now())
+
+	check := func(want []string, missing string) {
+		t.Helper()
+		src, err := New().Resolve(context.Background(), session.Roots{Codex: home}, "third")
+		if err != nil {
+			t.Fatal(err)
+		}
+		th, err := New().Read(context.Background(), src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range th.Entries {
+			line := e.Kind + " " + e.Text
+			if e.Retained {
+				line += " (retained)"
+			}
+			got = append(got, line)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("entries = %q, want %q", got, want)
+		}
+		if warned := strings.Join(th.Warnings, "\n"); (warned == "") != (missing == "") || !strings.Contains(warned, missing) {
+			t.Errorf("warnings = %q, want them to name %q", th.Warnings, missing)
+		}
+		if th.Source.Ref.SessionID != "third" || th.Source.Metadata["cwd"] != "/w/third" {
+			t.Errorf("source = %+v, want the session asked for", th.Source)
+		}
+	}
+	check([]string{"message one", "message two (retained)", "message three", "compact ", "message four"}, "")
+
+	// A damaged ancestor costs its own turns, not the ones written after it,
+	// and the reader is told which file is missing.
+	if err := os.WriteFile(archived, []byte("not zstd"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"message three", "compact ", "message four"}, "rollout-*first.jsonl")
 }
 
 // failedCommand appends an exit status that appears nowhere in the session file,
