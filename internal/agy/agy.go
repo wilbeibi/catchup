@@ -1,7 +1,7 @@
 // Package agy implements session.Provider over Antigravity CLI history:
 // step transcripts under
 // <root>/brain/<conversation-id>/.system_generated/logs/{transcript_full,transcript}.jsonl
-// (default ~/.gemini/antigravity-cli; verified against agy 1.5.14).
+// (default ~/.gemini/antigravity-cli; checked against agy 1.6.5).
 //
 // Antigravity writes two JSONL logs per conversation: transcript.jsonl
 // truncates long fields (<truncated N bytes>) and transcript_full.jsonl keeps
@@ -14,17 +14,26 @@
 // Useful steps: USER_INPUT (the user turn, wrapped in <USER_REQUEST> tags),
 // PLANNER_RESPONSE from MODEL (assistant prose, model name, and tool_calls as
 // KindToolCall), CHECKPOINT (compaction marker), ERROR_MESSAGE (provider API
-// or model-output stop as KindStop), and tool steps with status "ERROR"
-// (KindFailure, paired in order with the preceding PLANNER_RESPONSE's
-// tool_calls). The answer to an ask_question call is a user turn. Other
-// successful tool steps — including agy 1.5.14 shell commands logged as GENERIC
-// with exit codes only in prose — and bookkeeping steps are skipped.
+// or model-output stop as KindStop), and tool steps with status "ERROR" or a
+// non-zero exit_code (KindFailure, paired in order with the preceding
+// PLANNER_RESPONSE's tool_calls). The answer to an ask_question call is a user
+// turn. Other tool steps and bookkeeping steps are skipped. Unread: failures
+// recorded only in prose, by older agy and for commands in the background.
+//
+// A message typed while the agent works stands below the tool steps it waited
+// for, but keeps the time it was typed, before the last of them ended. One sent
+// after a run was cut off stands in the same place with a later time. Not seen:
+// a message typed during the last step; in the three logged cases a step also
+// began after it.
 //
 // Metadata comes from <root>/conversation_summaries.db (opened read-only via
 // internal/sqlitedb for WAL visibility): native title, workspace_uris, and
 // subagent hierarchy (parent_conversation_id, nesting_depth, agent_name).
 // Subagents marked there are hidden from List and bare Resolve, while explicit
-// Resolve(id) still returns them with their parent/role metadata.
+// Resolve(id) still returns them with their parent/role metadata. Headless runs
+// (agy -p) that nobody has resumed, marked from agy 1.6.4 on, bury the user's
+// own sessions when scripts start them. So a List across directories holds them
+// only if it would be empty otherwise.
 // <root>/history.jsonl remains the fallback for older sessions with empty
 // workspace_uris or an absent database: slash-command lines are ignored as
 // titles, and id-less opening prompts join back by first-turn text (closest
@@ -40,6 +49,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,7 +128,11 @@ func (p *Provider) Read(ctx context.Context, src session.Source) (session.Thread
 }
 
 func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.ListOptions) ([]session.Summary, error) {
-	return listSessions(roots.Agy, opts)
+	sums, err := listSessions(roots.Agy, opts, false)
+	if len(sums) == 0 && opts.Cwd == "" {
+		return listSessions(roots.Agy, opts, true)
+	}
+	return sums, err
 }
 
 // --- file enumeration -------------------------------------------------------
@@ -222,6 +236,7 @@ type dbSummary struct {
 	parent    string
 	depth     int
 	agentName string
+	headless  bool // or a subagent: agy marks both non_top_level
 }
 
 // loadSummaries reads conversation metadata from <root>/conversation_summaries.db.
@@ -238,7 +253,11 @@ func loadSummaries(root string) map[string]dbSummary {
 	}
 	defer db.Close()
 
-	rows, err := db.Query(`SELECT conversation_id, COALESCE(title, ''), COALESCE(workspace_uris, ''), COALESCE(parent_conversation_id, ''), COALESCE(nesting_depth, 0), COALESCE(agent_name, '') FROM conversation_summaries`)
+	const query = `SELECT conversation_id, COALESCE(title, ''), COALESCE(workspace_uris, ''), COALESCE(parent_conversation_id, ''), COALESCE(nesting_depth, 0), COALESCE(agent_name, ''), %s FROM conversation_summaries`
+	rows, err := db.Query(fmt.Sprintf(query, "non_top_level"))
+	if err != nil { // older agy has no such column
+		rows, err = db.Query(fmt.Sprintf(query, "0"))
+	}
 	if err != nil {
 		return nil
 	}
@@ -247,8 +266,8 @@ func loadSummaries(root string) map[string]dbSummary {
 	out := map[string]dbSummary{}
 	for rows.Next() {
 		var id, title, wsURIs, parent, agent string
-		var depth int
-		if rows.Scan(&id, &title, &wsURIs, &parent, &depth, &agent) != nil || id == "" {
+		var depth, nonTopLevel int
+		if rows.Scan(&id, &title, &wsURIs, &parent, &depth, &agent, &nonTopLevel) != nil || id == "" {
 			continue
 		}
 		out[id] = dbSummary{
@@ -257,6 +276,7 @@ func loadSummaries(root string) map[string]dbSummary {
 			parent:    parent,
 			depth:     depth,
 			agentName: agent,
+			headless:  nonTopLevel != 0,
 		}
 	}
 	return out
@@ -461,8 +481,9 @@ func isSubagent(src session.Source) bool {
 // --- listing ----------------------------------------------------------------
 
 // listSessions walks transcripts newest-first and collects up to limit
-// summaries. Subagents marked in conversation_summaries.db are hidden.
-func listSessions(root string, opts session.ListOptions) ([]session.Summary, error) {
+// summaries. Subagents marked in conversation_summaries.db are hidden. Across
+// directories, headless picks the headless runs or all the others.
+func listSessions(root string, opts session.ListOptions, headless bool) ([]session.Summary, error) {
 	files, err := sessionFiles(root)
 	if err != nil {
 		return nil, err
@@ -476,7 +497,7 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 			break
 		}
 		src := sourceOf(fi, db, h)
-		if isSubagent(src) {
+		if isSubagent(src) || opts.Cwd == "" && db[fi.id].headless != headless {
 			continue
 		}
 		// conversation_summaries.db and history.jsonl locate most conversations
@@ -537,6 +558,7 @@ type agyStep struct {
 	Model     string        `json:"model"`
 	Error     string        `json:"error"`
 	ErrorCode int           `json:"error_code"`
+	ExitCode  int           `json:"exit_code"`
 	ToolCalls []agyToolCall `json:"tool_calls"`
 }
 
@@ -550,6 +572,7 @@ func readEntries(fi fileInfo) ([]session.Entry, string, []string, error) {
 	var unknown session.UnknownTypes
 	var model string
 	var pending []agyToolCall
+	var busyUntil time.Time // the latest start or end of a tool step so far
 
 	for _, step := range steps {
 		ts := session.ParseTime(step.CreatedAt)
@@ -557,7 +580,7 @@ func readEntries(fi fileInfo) ([]session.Entry, string, []string, error) {
 		case "USER_INPUT":
 			pending = nil
 			if text := userRequest(step.Content); text != "" {
-				entries = append(entries, session.Entry{Kind: session.KindMessage, Role: session.RoleUser, Text: text, Time: ts})
+				entries = append(entries, session.Entry{Kind: session.KindMessage, Role: session.RoleUser, Text: text, Time: ts, MidTurn: ts.Before(busyUntil)})
 			}
 		case "PLANNER_RESPONSE":
 			if step.Source == "MODEL" {
@@ -596,7 +619,10 @@ func readEntries(fi fileInfo) ([]session.Entry, string, []string, error) {
 				call = pending[0]
 				pending = pending[1:]
 			}
-			if step.Status == "ERROR" {
+			_, end, _ := strings.Cut(step.Content, "\nCompleted At: ")
+			end, _, _ = strings.Cut(end, "\n")
+			busyUntil = slices.MaxFunc([]time.Time{busyUntil, ts, session.ParseTime(end)}, time.Time.Compare)
+			if step.Status == "ERROR" || step.ExitCode != 0 {
 				tool := call.Name
 				if tool == "" {
 					tool = strings.ToLower(step.Type)
