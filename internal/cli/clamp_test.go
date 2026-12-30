@@ -1,8 +1,16 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/wilbeibi/catchup/internal/session"
@@ -126,5 +134,145 @@ func TestClampEntries(t *testing.T) {
 	}
 	if thread.Entries[0].Text != bigUser {
 		t.Error("clampEntries mutated the caller's thread")
+	}
+}
+
+// TestClampEntriesBoundsFailures covers the two fields a failure carries: a
+// dumped output takes the generated ceiling, an oversized input the pasted
+// one, and the entry keeps its kind and tool either way.
+func TestClampEntriesBoundsFailures(t *testing.T) {
+	input := `{"file_path":"/tmp/big.txt","content":"` + strings.Repeat("x", 10000) + `"}`
+	output := strings.Repeat("GET /health 200\n", 4000)
+	thread := session.Thread{Entries: []session.Entry{
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: "write the file"},
+		session.Failure("Write", json.RawMessage(input), output, time.Time{}),
+	}}
+
+	got := clampEntries(thread, "")
+	if got.Entries[0] != thread.Entries[0] {
+		t.Errorf("message entry changed: %+v", got.Entries[0])
+	}
+	f := got.Entries[1]
+	if f.Kind != session.KindFailure || f.Tool != "Write" {
+		t.Errorf("failure lost its shape: %+v", f)
+	}
+	inputText := f.InputText()
+	if len(inputText) > clampPastedMaxBytes || !strings.Contains(inputText, "elided") {
+		t.Errorf("input not clamped: %d bytes", len(inputText))
+	}
+	if !strings.HasPrefix(inputText, `{"file_path":"/tmp/big.txt"`) {
+		t.Errorf("input lost its head: %.80s", inputText)
+	}
+	if len(f.Text) > clampGeneratedMaxBytes || !strings.Contains(f.Text, "elided") {
+		t.Errorf("output not clamped: %d bytes", len(f.Text))
+	}
+	if thread.Entries[1].Input != input || thread.Entries[1].Text != output {
+		t.Error("clampEntries mutated the caller's thread")
+	}
+}
+
+// codexBigRoot writes one codex session whose user message is an oversized
+// paste: prose at both edges, a repetitive log blob in the middle.
+func codexBigRoot(t *testing.T) session.Roots {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "sessions", "2026", "06", "26")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	big := "INTRO before the blob\n" +
+		strings.Repeat("2026-06-26T21:00:00 GET /health 200 17ms\n", 200) +
+		"OUTRO after the blob"
+	text, err := json.Marshal(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"timestamp":"2026-06-26T21:31:46.0Z","type":"session_meta","payload":{"id":"sess-big","cwd":"/home/u/src/proj","cli_version":"0.1"}}
+{"timestamp":"2026-06-26T21:31:55.0Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%s}]}}
+`, text)
+	if err := os.WriteFile(filepath.Join(dir, "rollout-sess-big.jsonl"), []byte(fxBody(body)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return session.Roots{Codex: root}
+}
+
+func TestRunClampsOversizedEntries(t *testing.T) {
+	roots := codexBigRoot(t)
+	cwd := fxDir("/home/u/src/proj")
+
+	// Default render: edges survive, the blob is elided behind a marker.
+	out := runWithCwd(t, roots, cwd, "codex")
+	for _, want := range []string{"INTRO before the blob", "OUTRO after the blob", "elided; rerun with --full"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("clamped render missing %q:\n%.400s", want, out)
+		}
+	}
+	if n := strings.Count(out, "GET /health"); n >= 200 {
+		t.Errorf("clamped render kept all %d blob lines", n)
+	}
+
+	// --full restores the whole entry.
+	full := runWithCwd(t, roots, cwd, "codex", "--full")
+	if strings.Contains(full, "elided") {
+		t.Error("--full still clamped")
+	}
+	if n := strings.Count(full, "GET /health"); n != 200 {
+		t.Errorf("--full kept %d blob lines, want 200", n)
+	}
+
+	// --json stays faithful without any flag.
+	js := runWithCwd(t, roots, cwd, "codex", "--json")
+	if strings.Contains(js, "elided") {
+		t.Error("--json output was clamped")
+	}
+
+	// fork --into seeds the clamped transcript; --full seeds it whole.
+	var prompt string
+	withIntoRunner(t, func(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		prompt = args[len(args)-1]
+		return nil
+	})
+	var o, e bytes.Buffer
+	if err := Run(context.Background(), []string{"fork", "codex", "--into", "claude"}, roots, nil, nil, nil, "test", cwd, nil, &o, &e); err != nil {
+		t.Fatalf("fork --into error: %v (stderr: %s)", err, e.String())
+	}
+	if !strings.Contains(seedText(t, cwd, prompt), "elided; rerun with --full") {
+		t.Error("seeded transcript was not clamped")
+	}
+	// The seeded agent is told a command that prints the whole text from any directory.
+	if want := "`catchup codex --id sess-big --full`"; !strings.Contains(prompt, want) {
+		t.Errorf("seed does not name %s:\n%.600s", want, prompt)
+	}
+	if out := runWithCwd(t, roots, t.TempDir(), "codex", "--id", "sess-big", "--full"); strings.Count(out, "GET /health") != 200 {
+		t.Error("the named command does not print the whole text")
+	}
+	if err := Run(context.Background(), []string{"fork", "codex", "--into", "claude", "--full"}, roots, nil, nil, nil, "test", cwd, nil, &o, &e); err != nil {
+		t.Fatalf("fork --into --full error: %v (stderr: %s)", err, e.String())
+	}
+	if strings.Contains(seedText(t, cwd, prompt), "elided") {
+		t.Error("--full seed was still clamped")
+	}
+}
+
+// TestClampKeepsTheMatch is the guarantee the clamp exists to not break: a hit
+// buried in a pasted blob survives the cut, and its surroundings come with it.
+func TestClampKeepsTheMatch(t *testing.T) {
+	blob := strings.Repeat("noise\n", 800) + "the DEPLOY line\n" + strings.Repeat("noise\n", 800)
+	thread := session.Thread{Entries: []session.Entry{
+		{Kind: session.KindMessage, Role: session.RoleUser, Text: blob},
+	}}
+
+	if got := clampEntries(thread, "").Entries[0].Text; strings.Contains(got, "DEPLOY") {
+		t.Fatal("fixture is wrong: the match survives an unqueried clamp")
+	}
+	got := clampEntries(thread, "deploy").Entries[0].Text
+	if !strings.Contains(got, "the DEPLOY line") {
+		t.Errorf("clamp elided the match:\n%s", got)
+	}
+	if len(got) > clampPastedMaxBytes+clampMatchBytes {
+		t.Errorf("clamp kept %d bytes, past its budget", len(got))
+	}
+	if strings.Count(got, "elided") != 2 {
+		t.Errorf("want a marker on each side of the kept window:\n%s", got)
 	}
 }
