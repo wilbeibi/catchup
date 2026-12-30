@@ -377,7 +377,11 @@ func intoCommand(target, prompt, model string) (string, []string, error) {
 	case session.ProviderAgy:
 		return "agy", append(modelArgs("--model", model), "-i", quoteSlashCommands(prompt)), nil
 	case session.ProviderOpenCode:
-		return "opencode", append(modelArgs("--model", model), "--prompt", prompt), nil
+		// In 2.7.0 only the mini UI accepts --model and --fork.
+		if model != "" {
+			return "opencode", []string{"mini", "--model", model, "--prompt", prompt}, nil
+		}
+		return "opencode", []string{"--prompt", prompt}, nil
 	case session.ProviderPiAgent:
 		return "pi", append(modelArgs("--model", model), prompt), nil
 	case session.ProviderCline:
@@ -418,11 +422,6 @@ func intoCommand(target, prompt, model string) (string, []string, error) {
 // modelArgs renders a model selection as the target agent's flag pair, or
 // nothing when no model was requested. The value is passed verbatim: it
 // must be the launched agent's own model name.
-//
-// The flag spellings forkCommand and intoCommand emit are foreign CLIs'
-// surface and can drift; all seven were last checked against the installed
-// CLIs' --help on 2026-07-17 (codex takes -m; agy, claude, opencode, pi,
-// cline, and cursor-agent take --model).
 func modelArgs(flag, model string) []string {
 	if model == "" {
 		return nil
@@ -484,7 +483,7 @@ func forkCommand(src session.Source, model string) (string, []string, error) {
 		if src.Ref.SessionID == "" {
 			return "", nil, fmt.Errorf("fork opencode: missing session id")
 		}
-		return "opencode", append([]string{"--session", src.Ref.SessionID, "--fork"}, modelArgs("--model", model)...), nil
+		return "opencode", append([]string{"mini", "--session", src.Ref.SessionID, "--fork"}, modelArgs("--model", model)...), nil
 	case session.ProviderPiAgent:
 		target := src.Ref.SessionID
 		if src.Path != "" {
