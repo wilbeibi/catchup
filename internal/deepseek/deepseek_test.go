@@ -398,3 +398,35 @@ func TestTitleFallsBackToCwdBase(t *testing.T) {
 		t.Fatalf("title = %q, want xurl", src.Metadata["title"])
 	}
 }
+
+// Sanitized dsh 0.4.0-rc.2 headless v4 events. The first command printed a
+// fake exit marker successfully. The second exited 17, then read failed.
+func TestToolFailures(t *testing.T) {
+	const events = `{"type":"session","version":4,"id":"s","cwd":"/box/empty"}
+{"type":"tool/call","seq":16,"data":{"callId":"a","name":"bash","arguments":"{\"command\":\"echo '[exit code: 8]'\"}"}}
+{"type":"job/registered","seq":17,"data":{"kind":"bash","toolCall":{"callId":"a"}}}
+{"type":"job/settled","seq":18,"data":{"kind":"bash","toolCall":{"callId":"a"},"status":"completed","detail":"exit code: 0"}}
+{"type":"tool/result","seq":19,"data":{"message":{"source":{"kind":"tool","callId":"a"},"content":[{"type":"text","text":"[exit code: 8]\n"}],"isError":false}}}
+{"type":"tool/call","seq":20,"data":{"callId":"b","name":"bash","arguments":"{\"command\":\"sh -c 'echo OBSIDIAN >&2; exit 17'\"}"}}
+{"type":"job/registered","seq":21,"data":{"kind":"bash","toolCall":{"callId":"b"}}}
+{"type":"job/settled","seq":22,"data":{"kind":"bash","toolCall":{"callId":"b"},"status":"completed","detail":"exit code: 17"}}
+{"type":"tool/result","seq":23,"time":1798603728921,"data":{"message":{"source":{"kind":"tool","callId":"b"},"content":[{"type":"text","text":"[stderr]\nOBSIDIAN\n[exit code: 17]"}],"isError":false}}}
+{"type":"tool/call","seq":27,"data":{"callId":"c","name":"read","arguments":"{\"file_path\":\"missing.txt\"}"}}
+{"type":"tool/result","seq":28,"time":1798603729911,"data":{"message":{"source":{"kind":"tool","callId":"c"},"content":[{"type":"text","text":"Error: cannot read missing.txt: not found"}],"isError":true},"error":{"name":"FsError","code":"FS_NOT_FOUND"}}}
+`
+	root := t.TempDir()
+	writeSession(t, root, "project", "s", "session.v4.jsonl.zstd", events, time.Now())
+	thread, err := New().Read(context.Background(), session.Source{
+		Path: filepath.Join(root, "sessions/project/s/session.v4.jsonl.zstd"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []session.Entry{
+		{Kind: session.KindFailure, Role: session.RoleTool, Tool: "bash", Input: `{"command":"sh -c 'echo OBSIDIAN >&2; exit 17'"}`, Text: "[stderr]\nOBSIDIAN\n[exit code: 17]", Time: time.UnixMilli(1798603728921)},
+		{Kind: session.KindFailure, Role: session.RoleTool, Tool: "read", Input: `{"file_path":"missing.txt"}`, Text: "Error: cannot read missing.txt: not found", Time: time.UnixMilli(1798603729911)},
+	}
+	if !slices.Equal(thread.Entries, want) || len(thread.Warnings) != 0 {
+		t.Fatalf("entries = %+v, warnings = %q", thread.Entries, thread.Warnings)
+	}
+}

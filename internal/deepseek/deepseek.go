@@ -38,8 +38,8 @@
 // sandbox snapshots, skill catalogs, agent instructions, tool modes, and before
 // version 4 anything a plugin sourced; a live session is dominated by them)
 // and assistant/message text blocks (reasoning blocks are skipped). Tool
-// results are tool/result events, never user/message; only the reply to
-// ask_user_question is read, as a user turn. Compaction seam events
+// results are tool/result events, never user/message. Keep failures and
+// replies to ask_user_question (user turns). Compaction seam events
 // (type prefixed "compaction/") become compaction markers. Metadata: the
 // header's id and cwd; session/title events, last writer wins;
 // request/header's data.header.config {provider,model} plus each assistant
@@ -253,6 +253,13 @@ type dshBlock struct {
 	Content []dshBlock `json:"content"` // tool-result
 }
 
+type toolCall struct {
+	CallID    string `json:"callId"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+	failed    bool
+}
+
 func readThread(fi fileInfo) (session.Thread, error) {
 	f, err := os.Open(fi.path)
 	if err != nil {
@@ -280,7 +287,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 	var entries []session.Entry
 	var warnings []string
 	var unknown session.UnknownTypes
-	asked := map[string]string{} // ask_user_question call id → arguments
+	calls := map[string]*toolCall{}
 	dec := json.NewDecoder(r)
 	first := true
 	for dec.More() {
@@ -304,7 +311,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 				continue
 			}
 		}
-		applyLine(&src, &entries, &unknown, asked, line)
+		applyLine(&src, &entries, &unknown, calls, line)
 	}
 	if src.Metadata["title"] == "" {
 		if cwd := src.Metadata["cwd"]; cwd != "" {
@@ -319,7 +326,7 @@ func readThread(fi fileInfo) (session.Thread, error) {
 // land on the final value naturally. Each data shape is decoded
 // independently; an unparseable or absent shape makes that event contribute
 // nothing rather than fail the line.
-func applyLine(src *session.Source, entries *[]session.Entry, unknown *session.UnknownTypes, asked map[string]string, line dshLine) {
+func applyLine(src *session.Source, entries *[]session.Entry, unknown *session.UnknownTypes, calls map[string]*toolCall, line dshLine) {
 	switch {
 	case line.Type == "user/message":
 		// Human turns only; injected context and unverified compaction
@@ -352,33 +359,57 @@ func applyLine(src *session.Source, entries *[]session.Entry, unknown *session.U
 			setModel(src, s.Model, s.Provider)
 		}
 	case line.Type == "tool/call":
-		var d struct {
-			CallID    string `json:"callId"`
-			Name      string `json:"name"`
-			Arguments string `json:"arguments"`
+		var call toolCall
+		if json.Unmarshal(line.Data, &call) == nil && call.CallID != "" {
+			calls[call.CallID] = &call
 		}
-		if json.Unmarshal(line.Data, &d) == nil && d.Name == "ask_user_question" {
-			asked[d.CallID] = d.Arguments
+	case line.Type == "job/settled":
+		// dsh 0.4.0-rc.2 marks even nonzero exits completed with
+		// isError=false. The job owns the exit code. Command output can
+		// contain an identical marker on success.
+		var d struct {
+			ToolCall struct {
+				CallID string `json:"callId"`
+			} `json:"toolCall"`
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal(line.Data, &d) != nil {
+			return
+		}
+		if call := calls[d.ToolCall.CallID]; call != nil {
+			var exit int
+			if _, err := fmt.Sscanf(d.Detail, "exit code: %d", &exit); err == nil && exit != 0 {
+				call.failed = true
+			}
 		}
 	case line.Type == "tool/result":
 		var d struct {
-			Error   json.RawMessage `json:"error"`
+			Error   *json.RawMessage `json:"error"`
 			Message struct {
+				IsError bool       `json:"isError"`
 				Content []dshBlock `json:"content"`
 				Source  struct {
 					CallID string `json:"callId"`
 				} `json:"source"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(line.Data, &d) != nil || d.Error != nil {
+		if json.Unmarshal(line.Data, &d) != nil {
 			return
 		}
+		call := calls[d.Message.Source.CallID]
+		if call == nil {
+			return
+		}
+		delete(calls, call.CallID)
 		content := d.Message.Content
 		if len(content) == 1 && content[0].Type == "tool-result" {
 			content = content[0].Content // the wrapper logs before version 4 have
 		}
-		if input, ok := asked[d.Message.Source.CallID]; ok {
-			*entries = append(*entries, session.Answer(json.RawMessage(input), blocksText(content), msToTime(line.Time)))
+		input := json.RawMessage(call.Arguments)
+		if call.failed || d.Message.IsError || d.Error != nil {
+			*entries = append(*entries, session.Failure(call.Name, input, blocksText(content), msToTime(line.Time)))
+		} else if call.Name == "ask_user_question" {
+			*entries = append(*entries, session.Answer(input, blocksText(content), msToTime(line.Time)))
 		}
 	case line.Type == "session/title":
 		var d struct {
@@ -424,6 +455,7 @@ func applyLine(src *session.Source, entries *[]session.Entry, unknown *session.U
 // requests and log uploads the CLI makes for itself. Naming them is what lets
 // an event dsh grows later announce itself.
 var dshIgnored = map[string]bool{
+	"job/registered":  true,
 	"assistant/chunk": true, "text-chunks": true, "reasoning-chunks": true, "tool-call-chunks": true,
 	"assistant/attempt": true, "system/message": true, "developer/message": true,
 
