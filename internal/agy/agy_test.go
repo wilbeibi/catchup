@@ -204,17 +204,17 @@ func TestResolveSubagentByID(t *testing.T) {
 	}
 }
 
-func TestResolveNewestAndMissing(t *testing.T) {
+func TestResolveByIDAndMissing(t *testing.T) {
 	roots := testRoot(t)
 	p := New()
 	ctx := context.Background()
 
-	src, err := p.Resolve(ctx, roots, "")
+	src, err := p.Resolve(ctx, roots, "conv-main")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if src.Ref.SessionID != "conv-main" {
-		t.Errorf("newest = %s, want conv-main", src.Ref.SessionID)
+		t.Errorf("id = %s, want conv-main", src.Ref.SessionID)
 	}
 	if src.Ref.Provider != session.ProviderAgy {
 		t.Errorf("provider = %q", src.Ref.Provider)
@@ -410,7 +410,7 @@ func TestSummariesDBMetadataSubagentsAndSlashCommands(t *testing.T) {
 	}
 	writeConversation(t, root, "conv-headless", msg("review the architecture"), base)
 	writeConversation(t, root, "conv-slash", msg("fix formatting"), base.Add(-time.Minute))
-	// Subagent has the newest mtime so bare Resolve must skip it.
+	// Subagent has the newest mtime so List must skip it.
 	writeConversation(t, root, "conv-child", msg("subagent task"), base.Add(time.Minute))
 
 	writeSummariesDB(t, root, [][]any{
@@ -426,13 +426,9 @@ func TestSummariesDBMetadataSubagentsAndSlashCommands(t *testing.T) {
 	ctx := context.Background()
 	roots := session.Roots{Agy: root}
 
-	// Bare Resolve skips the newer subagent and lands on conv-headless.
-	newest, err := p.Resolve(ctx, roots, "")
+	newest, err := p.Resolve(ctx, roots, "conv-headless")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if newest.Ref.SessionID != "conv-headless" {
-		t.Fatalf("newest = %s, want conv-headless", newest.Ref.SessionID)
 	}
 	wantCwd := filepath.FromSlash("/tmp/my proj")
 	if newest.Metadata["cwd"] != wantCwd || newest.Metadata["title"] != "Matrix Avatar Review" || newest.Metadata["native_title"] != "Matrix Avatar Review" {
@@ -441,7 +437,7 @@ func TestSummariesDBMetadataSubagentsAndSlashCommands(t *testing.T) {
 
 	// Unfiltered List hides conv-child; cwd filter finds conv-headless via DB workspace_uris.
 	all, err := p.List(ctx, roots, session.ListOptions{})
-	if err != nil || len(all) != 2 {
+	if err != nil || len(all) != 2 || all[0].Ref.SessionID != "conv-headless" {
 		t.Fatalf("unfiltered list = %+v, err=%v; want 2 (subagent hidden)", all, err)
 	}
 	byCwd, err := p.List(ctx, roots, session.ListOptions{Cwd: wantCwd})

@@ -23,6 +23,8 @@ func TestMayMatchQuery(t *testing.T) {
 		{"present", file, "egress", true},
 		{"absent", file, "kubernetes", false},
 		{"query upper cased", file, "EGRESS", true},
+		{"Unicode folds to ASCII", "300K", "300k", true},
+		{"escaped Unicode folds to ASCII", `\u0130stanbul`, "istanbul", true},
 		{"file upper cased", file, "deploying", true},
 		{"empty query passes", file, "", true},
 		{"substring across words", file, "the egress", true},

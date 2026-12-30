@@ -151,7 +151,7 @@ func TestListClineSessions(t *testing.T) {
 	}
 }
 
-func TestResolveNewestByTranscriptMtime(t *testing.T) {
+func TestListNewestByTranscriptMtime(t *testing.T) {
 	root := t.TempDir()
 	// The "older by manifest" session has the fresher transcript, so it wins:
 	// recency must track the transcript, not started_at.
@@ -164,11 +164,8 @@ func TestResolveNewestByTranscriptMtime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	src, err := New().Resolve(context.Background(), session.Roots{Cline: root}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if src.Ref.SessionID != "1784200000000_stale" {
-		t.Fatalf("newest = %+v", src.Ref)
+	rows, err := New().List(context.Background(), session.Roots{Cline: root}, session.ListOptions{Limit: 1})
+	if err != nil || len(rows) != 1 || rows[0].Ref.SessionID != "1784200000000_stale" {
+		t.Fatalf("newest = %+v, %v", rows, err)
 	}
 }

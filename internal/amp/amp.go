@@ -28,7 +28,7 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 	}
 	for _, src := range sources {
 		t, err := p.Read(ctx, src)
-		if err == nil && (id == "" || t.Source.Ref.SessionID == id) {
+		if err == nil && t.Source.Ref.SessionID == id {
 			return t.Source, nil
 		}
 	}
@@ -46,10 +46,13 @@ func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.L
 			return nil, err
 		}
 		t, err := p.Read(ctx, src)
-		if err != nil || !opts.Matches(t) {
+		if err != nil {
 			continue
 		}
-		s := opts.Summarize(t)
+		s, ok := opts.Summarize(t)
+		if !ok {
+			continue
+		}
 		s.Rank = len(out) + 1
 		out = append(out, s)
 		if len(out) >= opts.EffectiveLimit() {

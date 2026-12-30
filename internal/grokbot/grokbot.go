@@ -30,12 +30,15 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
+	if id == "" {
+		return session.Source{}, fmt.Errorf("grokbot: missing session id")
+	}
 	threads, err := p.sessions(ctx, roots.GrokBot, id)
 	if err != nil {
 		return session.Source{}, err
 	}
 	for _, t := range threads {
-		if id == "" || t.Source.Ref.SessionID == id {
+		if t.Source.Ref.SessionID == id {
 			return t.Source, nil
 		}
 	}
@@ -53,10 +56,10 @@ func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.L
 	}
 	var out []session.Summary
 	for _, t := range threads {
-		if len(t.Entries) == 0 || !opts.MatchesQuery(t) {
+		s, ok := opts.Summarize(t)
+		if !ok {
 			continue
 		}
-		s := opts.Summarize(t)
 		s.Rank = len(out) + 1
 		out = append(out, s)
 		if len(out) == opts.EffectiveLimit() {

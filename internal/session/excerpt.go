@@ -44,9 +44,7 @@ const (
 )
 
 // Excerpt returns the passage of e that satisfies the query, or nil if e does
-// not contain it. Providers that locate their match without building a Thread —
-// the SQLite-backed ones ask their database — call this with an Entry of their
-// own to get the same window every other provider produces.
+// not contain it.
 func (o ListOptions) Excerpt(e Entry) *Match {
 	if o.Query == "" {
 		return nil
@@ -66,25 +64,26 @@ func (o ListOptions) Excerpt(e Entry) *Match {
 	}
 }
 
-// Listable hides from t the optional entries o.Show does not name and reports
-// whether any entry is left: a session with nothing to show is not a row.
-// Providers call it straight after parsing, so Matches sees only what the row
-// would show.
-func (o ListOptions) Listable(t *Thread) bool {
-	*t = t.Visible(o.Show)
-	return len(t.Entries) > 0
-}
-
-// Summarize projects t into a listing row and attaches the passage that matched.
-// It is the listing counterpart of Thread.Summary, which cannot find the passage
-// itself because it does not know the query.
-func (o ListOptions) Summarize(t Thread) Summary {
-	s := t.Summary()
-	s.Match = o.firstMatch(t)
-	if s.Match == nil && t.MatchesTitle(o.Query) {
-		s.Match = &Match{Kind: "title", Text: t.Source.Metadata["native_title"]}
+// Summarize returns one row for a visible thread in scope. The first matching
+// passage both admits the row and supplies its excerpt.
+func (o ListOptions) Summarize(t Thread) (Summary, bool) {
+	if !o.MatchesCwd(t.Source.Metadata["cwd"]) {
+		return Summary{}, false
 	}
-	return s
+	t = t.Visible(o.Show)
+	if len(t.Entries) == 0 {
+		return Summary{}, false
+	}
+	var match *Match
+	if o.Query != "" {
+		match = o.firstMatch(t)
+		if match == nil {
+			return Summary{}, false
+		}
+	}
+	s := t.Source.Summary(t.Preview())
+	s.Match = match
+	return s, true
 }
 
 // firstMatch returns the earliest entry's excerpt, so a row quotes the first
@@ -94,6 +93,9 @@ func (o ListOptions) firstMatch(t Thread) *Match {
 		if m := o.Excerpt(e); m != nil {
 			return m
 		}
+	}
+	if t.MatchesTitle(o.Query) {
+		return &Match{Kind: "title", Text: t.Source.Metadata["native_title"]}
 	}
 	return nil
 }
@@ -172,9 +174,7 @@ func IndexFold(s, needle string) (int, int) {
 // lowercased copy, because the returned range indexes s itself: unicode.ToLower
 // can change a rune's width — KELVIN SIGN is three bytes and lowercases to a
 // one-byte k — so an offset taken from the copy would slice the original in the
-// wrong place, or between the bytes of a rune. Folding matches strings.ToLower
-// rune for rune, so this decides exactly what MatchesQuery decided before it
-// also had to say where.
+// wrong place, or between the bytes of a rune.
 func indexFold(s, needle string) (int, int) {
 	for i := range s {
 		if n, ok := matchFoldAt(s[i:], needle); ok {

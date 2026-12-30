@@ -178,50 +178,16 @@ func runWithCwd(t *testing.T, roots session.Roots, cwd string, args ...string) s
 	return out.String()
 }
 
-// fakeProvider serves a fixed newest-first listing so resolveRank's
-// composition can be tested without fixtures.
-type fakeProvider struct{ ids []string }
-
-func (f fakeProvider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
-	for _, x := range f.ids {
-		if x == id {
-			return session.Source{Ref: session.Ref{Provider: "fake", SessionID: id}}, nil
-		}
-	}
-	return session.Source{}, fmt.Errorf("fake: no session with id %q", id)
-}
-
-func (f fakeProvider) Read(ctx context.Context, src session.Source) (session.Thread, error) {
-	return session.Thread{Source: src}, nil
-}
-
-func (f fakeProvider) List(ctx context.Context, roots session.Roots, opts session.ListOptions) ([]session.Summary, error) {
-	var out []session.Summary
-	for i, id := range f.ids {
-		if len(out) >= opts.EffectiveLimit() {
-			break
-		}
-		out = append(out, session.Summary{Ref: session.Ref{Provider: "fake", SessionID: id}, Rank: i + 1})
-	}
-	return out, nil
-}
-
 func TestResolveRank(t *testing.T) {
-	ctx := context.Background()
-	prov := fakeProvider{ids: []string{"newest", "middle", "oldest"}}
-
-	src, err := resolveRank(ctx, prov, "fake", session.Roots{}, session.ListOptions{}, 2)
-	if err != nil {
-		t.Fatal(err)
+	roots := claudeRoot(t)
+	if out := run(t, roots, "claude/2"); !strings.Contains(out, "session: sess-old") {
+		t.Errorf("rank 2 should read sess-old, got %s", out)
 	}
-	if src.Ref.SessionID != "middle" {
-		t.Errorf("rank 2 = %s, want middle", src.Ref.SessionID)
-	}
-	if _, err := resolveRank(ctx, prov, "fake", session.Roots{}, session.ListOptions{}, 9); err == nil || !strings.Contains(err.Error(), "out of range") {
-		t.Errorf("want out-of-range error, got %v", err)
-	}
-	if _, err := resolveRank(ctx, prov, "fake", session.Roots{}, session.ListOptions{}, 0); err == nil || !strings.Contains(err.Error(), "rank must be >= 1") {
-		t.Errorf("want rank-must-be-positive error, got %v", err)
+	for target, want := range map[string]string{"claude/9": "out of range", "claude/0": "positive integer"} {
+		err := Run(context.Background(), []string{target}, roots, nil, nil, nil, "test", "", nil, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", target, err, want)
+		}
 	}
 }
 
@@ -426,7 +392,7 @@ func TestRunFindsAMovedSessionWhereItStarted(t *testing.T) {
 		t.Errorf("listing where the session only wandered should not find it, got:\n%s", out)
 	}
 
-	// The bare read names no agent, so it goes through newestAcross.
+	// The bare read names no agent, so it uses the cross-agent listing.
 	out = runWithCwd(t, roots, fxDir("/home/u/src/proj"), "--json")
 	if !strings.Contains(out, "sess-moved") {
 		t.Errorf("bare read in the opening directory got:\n%s", out)
@@ -624,44 +590,24 @@ func TestCurrentSessionBeatsNewest(t *testing.T) {
 	roots := claudeRoot(t)
 	cwd := fxDir("/home/u/proj")
 
-	// With no injected current id, the default selection is the newest session
-	// in cwd.
-	out := runWithCwd(t, roots, cwd, "claude")
-	if !strings.Contains(out, "session: sess-new") {
-		t.Fatalf("default should resolve newest-in-cwd, got:\n%s", out)
-	}
-
-	// Claude injects the live session's id; it must win over recency so the
-	// right one of several sessions sharing a directory is picked.
-	var got, errOut bytes.Buffer
-	current := map[string]string{session.ProviderClaude: "sess-old"}
-	if err := Run(context.Background(), []string{"claude"}, roots, current, nil, nil, "test", cwd, nil, &got, &errOut); err != nil {
-		t.Fatalf("Run error: %v (stderr: %s)", err, errOut.String())
-	}
-	if !strings.Contains(got.String(), "session: sess-old") {
-		t.Errorf("injected current id should win over newest, got:\n%s", got.String())
-	}
-	if strings.Contains(got.String(), "sess-new") {
-		t.Errorf("newest session leaked despite injected current id:\n%s", got.String())
-	}
-
-	// A session the agent never saved has an id and no log: newest-in-cwd again.
-	var unsaved bytes.Buffer
-	if err := Run(context.Background(), []string{"claude"}, roots, map[string]string{session.ProviderClaude: "sess-unsaved"}, nil, nil, "test", cwd, nil, &unsaved, &errOut); err != nil {
-		t.Fatalf("Run with an unsaved current session: %v (stderr: %s)", err, errOut.String())
-	}
-	if !strings.Contains(unsaved.String(), "session: sess-new") {
-		t.Errorf("unsaved current session should fall back to newest, got:\n%s", unsaved.String())
-	}
-
-	// An explicit --dir outranks the injected current id: pointing at a
-	// directory means pointing away from the session this process sits in.
-	var dirOut bytes.Buffer
-	if err := Run(context.Background(), []string{"claude", "--dir", fxDir("/home/u/proj")}, roots, current, nil, nil, "test", cwd, nil, &dirOut, &errOut); err != nil {
-		t.Fatalf("Run --dir error: %v (stderr: %s)", err, errOut.String())
-	}
-	if !strings.Contains(dirOut.String(), "session: sess-new") {
-		t.Errorf("--dir should fall back to newest-in-dir, not the injected current id, got:\n%s", dirOut.String())
+	for _, tc := range []struct {
+		args          []string
+		current, want string
+	}{
+		{[]string{"claude"}, "", "sess-new"},
+		{[]string{"claude"}, "sess-old", "sess-old"},
+		{nil, "sess-old", "sess-old"},
+		{nil, "sess-unsaved", "sess-new"},
+		{[]string{"claude"}, "sess-unsaved", "sess-new"},
+		{[]string{"claude", "--dir", cwd}, "sess-old", "sess-new"},
+		{[]string{"claude/1"}, "sess-old", "sess-new"},
+	} {
+		var out bytes.Buffer
+		current := map[string]string{session.ProviderClaude: tc.current}
+		err := Run(context.Background(), tc.args, roots, current, nil, nil, "test", cwd, nil, &out, io.Discard)
+		if err != nil || !strings.Contains(out.String(), "session: "+tc.want) || (tc.want == "sess-old" && strings.Contains(out.String(), "sess-new")) {
+			t.Errorf("%v with current %q: want %s, got %v, %s", tc.args, tc.current, tc.want, err, &out)
+		}
 	}
 }
 

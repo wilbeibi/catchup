@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// A listing filter is answered in two steps, and both live here rather than in
+// A listing filter is answered in two steps in this package rather than in
 // each provider: a provider knows where its agent keeps history and how to parse
 // it, not how a query is matched.
 //
@@ -22,7 +22,7 @@ import (
 // sessions it is about to discard. Providers already use this shape to resolve an
 // id from a filename before confirming against the parsed metadata.
 //
-// Matches is the confirming step, applied to the parsed Thread.
+// Summarize is the confirming step, applied to the parsed Thread.
 //
 // raw is only read, never rewritten, so a caller that already holds a session's
 // bytes can hand the same slice to its parser instead of reading the file twice.
@@ -43,32 +43,11 @@ func (o ListOptions) MayMatchQuery(raw []byte) bool {
 	return o.Query == "" || mayHaveText(raw, o.Query)
 }
 
-// Matches reports whether a parsed thread satisfies the filter. It is the
-// authority MayMatch defers to, so a false positive there costs a parse and
-// nothing more.
-func (o ListOptions) Matches(t Thread) bool {
-	return o.MatchesCwd(t.Source.Metadata["cwd"]) && o.MatchesQuery(t)
-}
-
 // MatchesCwd reports whether a session recorded in dir satisfies the directory
 // filter. Providers whose format exposes the directory without a full parse call
-// this early; Matches applies it again, which is idempotent.
+// this early to skip unrelated transcripts.
 func (o ListOptions) MatchesCwd(dir string) bool {
 	return o.Cwd == "" || SameDir(dir, o.Cwd) || o.RealCwd != "" && SameDir(dir, o.RealCwd)
-}
-
-// MatchesQuery reports whether a thread satisfies the keyword filter: a literal,
-// case-insensitive substring match against one entry's text.
-//
-// One entry's, not the whole transcript's: a query is answered by the passage
-// that contains it, and a listing shows that passage. The only query this
-// refuses that a match against the joined text would accept is one carrying a
-// newline, which is the only kind that can span two entries.
-func (o ListOptions) MatchesQuery(t Thread) bool {
-	if o.Query == "" {
-		return true
-	}
-	return o.firstMatch(t) != nil || t.MatchesTitle(o.Query)
 }
 
 // containsFold reports whether raw contains needle, comparing A-Z case-blind.
@@ -264,6 +243,10 @@ func escapeHides(raw []byte, want string) bool {
 			ascii[r] = true
 		}
 	}
+	// These two non-ASCII letters lowercase to ASCII in indexFold.
+	if ascii['k'] && bytes.Contains(raw, []byte("K")) || ascii['i'] && bytes.Contains(raw, []byte("İ")) {
+		return true
+	}
 	for i := 0; ; {
 		j := bytes.Index(raw[i:], []byte(`\u`))
 		if j < 0 {
@@ -277,11 +260,10 @@ func escapeHides(raw []byte, want string) bool {
 		if err != nil {
 			return true
 		}
-		if r := rune(v); r >= utf8.RuneSelf {
-			if nonASCII {
-				return true
-			}
-		} else if ascii[r] {
+		if v >= utf8.RuneSelf && nonASCII {
+			return true
+		}
+		if r := unicode.ToLower(rune(v)); r < utf8.RuneSelf && ascii[r] {
 			return true
 		}
 		i += 4

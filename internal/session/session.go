@@ -91,8 +91,8 @@ type Ref struct {
 //	Rank > 0        : the Rank-th row of the current listing (1-based)
 //	otherwise       : the newest session
 //
-// Query narrows the listing that Rank indexes into. (At the cli layer, a Query
-// with no Rank also switches the command into list mode.)
+// Query narrows the listing that Rank indexes into. On an exact read it
+// filters the selected session's exchanges.
 type Target struct {
 	Provider  string
 	Rank      int
@@ -282,13 +282,12 @@ var optionalKinds = []string{KindToolCall}
 // one place they are hidden: callers apply it straight after reading a thread,
 // before anything trims, searches, or counts its entries.
 func (t Thread) Visible(show []string) Thread {
-	kept := t.Entries[:0:0]
-	for _, e := range t.Entries {
-		if !slices.Contains(optionalKinds, e.Kind) || slices.Contains(show, e.Kind) {
-			kept = append(kept, e)
-		}
+	hidden := func(e Entry) bool {
+		return slices.Contains(optionalKinds, e.Kind) && !slices.Contains(show, e.Kind)
 	}
-	t.Entries = kept
+	if slices.ContainsFunc(t.Entries, hidden) {
+		t.Entries = slices.DeleteFunc(slices.Clone(t.Entries), hidden)
+	}
 	t.Shown = show
 	return t
 }
@@ -332,8 +331,7 @@ func ParseTime(s string) time.Time {
 	return t
 }
 
-// VisibleText returns every entry's text joined by newlines: the haystack a
-// listing's keyword query matches against.
+// VisibleText returns every entry's text joined by newlines.
 func (t Thread) VisibleText() string {
 	var b strings.Builder
 	for _, e := range t.Entries {
@@ -343,18 +341,18 @@ func (t Thread) VisibleText() string {
 	return b.String()
 }
 
-// Summary projects a read thread into one listing row. Rank is left zero; the
-// lister stamps it after filtering.
-func (t Thread) Summary() Summary {
+// Summary projects session metadata and a preview into a listing row.
+// Database providers can fetch just the preview for an unfiltered listing.
+func (src Source) Summary(preview string) Summary {
 	return Summary{
-		Ref:          t.Source.Ref,
-		UpdatedAt:    t.Source.UpdatedAt,
-		Title:        t.Source.Metadata["title"],
-		Cwd:          t.Source.Metadata["cwd"],
-		Preview:      t.Preview(),
-		Parent:       t.Source.Metadata["parent"],
-		Relationship: t.Source.Metadata["relationship"],
-		AgentRole:    t.Source.Metadata["agent_role"],
+		Ref:          src.Ref,
+		UpdatedAt:    src.UpdatedAt,
+		Title:        src.Metadata["title"],
+		Cwd:          src.Metadata["cwd"],
+		Preview:      preview,
+		Parent:       src.Metadata["parent"],
+		Relationship: src.Metadata["relationship"],
+		AgentRole:    src.Metadata["agent_role"],
 	}
 }
 
@@ -410,8 +408,7 @@ func (o ListOptions) EffectiveLimit() int {
 // Implementations touch the filesystem or a database; none of them format
 // output.
 type Provider interface {
-	// Resolve returns the newest session when id is empty, or the session with
-	// exactly that id otherwise.
+	// Resolve looks up one exact, non-empty session id. List defines recency.
 	Resolve(ctx context.Context, roots Roots, id string) (Source, error)
 
 	// Read parses a located Source into its visible timeline. Read may

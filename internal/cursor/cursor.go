@@ -51,6 +51,9 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
+	if id == "" {
+		return session.Source{}, fmt.Errorf("cursor: missing session id")
+	}
 	if strings.HasPrefix(id, "ide:") {
 		sources, err := desktopSources(ctx, roots.CursorDesktop, id)
 		if err != nil {
@@ -65,11 +68,11 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 			return session.Source{}, err
 		}
 		for _, src := range sources {
-			if id == "" || src.Ref.SessionID == id {
+			if src.Ref.SessionID == id {
 				return src, nil
 			}
 		}
-		if id != "" && grokSwitched(roots.Cursor) {
+		if grokSwitched(roots.Cursor) {
 			src, ok, err := grok.ResolveAgentHost(ctx, roots.Grok, id)
 			if err != nil {
 				return session.Source{}, err
@@ -146,13 +149,12 @@ func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.L
 			continue
 		}
 		t, err := p.Read(ctx, src)
-		if err != nil || !opts.Listable(&t) {
+		if err != nil {
 			continue
 		}
-		if !opts.MatchesQuery(t) {
-			continue
+		if row, ok := opts.Summarize(t); ok {
+			out = append(out, row)
 		}
-		out = append(out, opts.Summarize(t))
 	}
 	for i := range out {
 		out[i].Rank = i + 1

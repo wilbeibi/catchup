@@ -73,6 +73,9 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (src session.Source, err error) {
+	if id == "" {
+		return session.Source{}, fmt.Errorf("codex: missing session id")
+	}
 	defer func() {
 		if err == nil {
 			enrich(&src, nativeTitles(roots.Codex))
@@ -84,9 +87,6 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 	}
 	if len(files) == 0 {
 		return session.Source{}, fmt.Errorf("codex: no sessions found under %s", roots.Codex)
-	}
-	if id == "" {
-		return readMeta(files[0], nil) // files are newest-first
 	}
 	// The session id is embedded in the rollout filename, so use that as a cheap
 	// prefilter, then confirm against the parsed session_meta.
@@ -384,14 +384,11 @@ func evalFile(fi fileInfo, opts session.ListOptions, titles map[string]string, t
 		}
 	}
 
-	if t.Source.Metadata["relationship"] == "internal" || !opts.Listable(&t) {
+	if t.Source.Metadata["relationship"] == "internal" {
 		return session.Summary{}, false
 	}
 	enrich(&t.Source, titles)
-	if !opts.Matches(t) {
-		return session.Summary{}, false
-	}
-	return opts.Summarize(t), true
+	return opts.Summarize(t)
 }
 
 func streamBufSize(query string) int {

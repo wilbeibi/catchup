@@ -51,7 +51,7 @@ func TestReadThread(t *testing.T) {
 
 	p := New()
 	roots := session.Roots{Claude: root}
-	src, err := p.Resolve(context.Background(), roots, "")
+	src, err := p.Resolve(context.Background(), roots, "sess-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestCwdIsWhereTheSessionStarted(t *testing.T) {
 
 	p := New()
 	roots := session.Roots{Claude: root}
-	src, err := p.Resolve(context.Background(), roots, "")
+	src, err := p.Resolve(context.Background(), roots, "sess-w")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,11 @@ func TestListSkipsSubagents(t *testing.T) {
 	writeTranscript(t, root, filepath.Join("-proj", "subagents"), "sub-1", transcript, time.Now())
 
 	p := New()
-	sums, err := p.List(context.Background(), session.Roots{Claude: root}, session.ListOptions{})
+	roots := session.Roots{Claude: root}
+	if src, err := p.Resolve(context.Background(), roots, "main-1"); err == nil {
+		t.Fatalf("filename main-1 resolved a different session %q", src.Ref.SessionID)
+	}
+	sums, err := p.List(context.Background(), roots, session.ListOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

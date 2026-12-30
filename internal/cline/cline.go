@@ -53,9 +53,6 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 	if len(dirs) == 0 {
 		return session.Source{}, fmt.Errorf("cline: no sessions found under %s", roots.Cline)
 	}
-	if id == "" {
-		return newSource(dirs[0]), nil
-	}
 	for _, d := range dirs {
 		if d.meta.SessionID == id {
 			return newSource(d), nil
@@ -87,13 +84,12 @@ func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.L
 			continue
 		}
 		t, err := readThread(newSource(d))
-		if err != nil || len(t.Entries) == 0 {
+		if err != nil {
 			continue
 		}
-		if !opts.MatchesQuery(t) {
-			continue
+		if row, ok := opts.Summarize(t); ok {
+			out = append(out, row)
 		}
-		out = append(out, opts.Summarize(t))
 	}
 	for i := range out {
 		out[i].Rank = i + 1

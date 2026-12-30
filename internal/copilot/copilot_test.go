@@ -113,7 +113,7 @@ func TestReadSkipsEverythingButConversation(t *testing.T) {
 	writeSession(t, root, sessionID, workspace, events, time.Now())
 
 	p := New()
-	src, err := p.Resolve(context.Background(), rootsAt(root), "")
+	src, err := p.Resolve(context.Background(), rootsAt(root), sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestReadTornFinalLine(t *testing.T) {
 	writeSession(t, root, "torn", workspace, events+`{"type":"user.message","data":{"cont`, time.Now())
 
 	p := New()
-	src, err := p.Resolve(context.Background(), rootsAt(root), "")
+	src, err := p.Resolve(context.Background(), rootsAt(root), "torn")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestReadWithoutWorkspaceFile(t *testing.T) {
 	writeSession(t, root, "no-yaml", "", events, time.Now())
 
 	p := New()
-	src, err := p.Resolve(context.Background(), rootsAt(root), "")
+	src, err := p.Resolve(context.Background(), rootsAt(root), "no-yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestCompactionMarkers(t *testing.T) {
 	writeSession(t, root, sessionID, workspace, events, time.Now())
 
 	p := New()
-	src, err := p.Resolve(context.Background(), rootsAt(root), "")
+	src, err := p.Resolve(context.Background(), rootsAt(root), sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestCompactionMarkers(t *testing.T) {
 func TestResolveErrors(t *testing.T) {
 	root := t.TempDir()
 	p := New()
-	if _, err := p.Resolve(context.Background(), rootsAt(root), ""); err == nil {
+	if _, err := p.Resolve(context.Background(), rootsAt(root), sessionID); err == nil {
 		t.Error("empty root resolved without error")
 	}
 	writeSession(t, root, sessionID, workspace, events, time.Now())

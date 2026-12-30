@@ -58,16 +58,8 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 	if err != nil {
 		return session.Source{}, err
 	}
-	if id == "" {
-		for _, in := range infos {
-			if in.visible() {
-				return in.source(), nil
-			}
-		}
-		return session.Source{}, fmt.Errorf("grok: no sessions found under %s", roots.Grok)
-	}
 	for _, in := range infos {
-		if in.sum.Info.ID == id || filepath.Base(in.dir) == id {
+		if in.id() == id {
 			return in.source(), nil
 		}
 	}
@@ -119,13 +111,12 @@ func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.L
 		} else {
 			t, err = readUpdates(src, stopEarly)
 		}
-		if err != nil || !opts.Listable(&t) {
+		if err != nil {
 			continue
 		}
-		if !opts.Matches(t) {
-			continue
+		if row, ok := opts.Summarize(t); ok {
+			out = append(out, row)
 		}
-		out = append(out, opts.Summarize(t))
 	}
 	for i := range out {
 		out[i].Rank = i + 1
@@ -188,11 +179,14 @@ func (in sessionInfo) isHusk() bool {
 	return in.sum.NumMessages == 0 && in.displayTitle() == ""
 }
 
-func (in sessionInfo) source() session.Source {
-	id := in.sum.Info.ID
-	if id == "" {
-		id = filepath.Base(in.dir)
+func (in sessionInfo) id() string {
+	if in.sum.Info.ID != "" {
+		return in.sum.Info.ID
 	}
+	return filepath.Base(in.dir)
+}
+
+func (in sessionInfo) source() session.Source {
 	md := map[string]string{}
 	if cwd := in.sum.Info.Cwd; cwd != "" {
 		md["cwd"] = cwd
@@ -216,7 +210,7 @@ func (in sessionInfo) source() session.Source {
 		}
 	}
 	return session.Source{
-		Ref:       session.Ref{Provider: session.ProviderGrok, SessionID: id},
+		Ref:       session.Ref{Provider: session.ProviderGrok, SessionID: in.id()},
 		Path:      in.dir,
 		UpdatedAt: in.when,
 		Metadata:  md,
@@ -295,10 +289,7 @@ func enumerate(ctx context.Context, root string) ([]sessionInfo, error) {
 	seen := make(map[string]bool, len(out))
 	dedup := out[:0]
 	for _, in := range out {
-		id := in.sum.Info.ID
-		if id == "" {
-			id = filepath.Base(in.dir)
-		}
+		id := in.id()
 		if !seen[id] {
 			seen[id] = true
 			dedup = append(dedup, in)

@@ -57,22 +57,22 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
+	if id == "" {
+		return session.Source{}, fmt.Errorf("claude: missing session id")
+	}
 	files, err := sessionFiles(roots.Claude)
 	if err != nil {
 		return session.Source{}, err
-	}
-	if len(files) == 0 {
-		return session.Source{}, fmt.Errorf("claude: no sessions found under %s", roots.Claude)
-	}
-	if id == "" {
-		return readMeta(files[0])
 	}
 	for _, fi := range files {
 		// The session id is the file's base name; confirm against the records.
 		if strings.TrimSuffix(filepath.Base(fi.path), ".jsonl") != id {
 			continue
 		}
-		return readMeta(fi)
+		src, err := readMeta(fi)
+		if err != nil || src.Ref.SessionID == id {
+			return src, err
+		}
 	}
 	for _, fi := range files {
 		src, err := readMeta(fi)
@@ -152,13 +152,12 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 			}
 		}
 		t, err := readThread(fi)
-		if err != nil || !opts.Listable(&t) {
+		if err != nil {
 			continue
 		}
-		if !opts.Matches(t) {
-			continue
+		if row, ok := opts.Summarize(t); ok {
+			out = append(out, row)
 		}
-		out = append(out, opts.Summarize(t))
 	}
 	for i := range out {
 		out[i].Rank = i + 1

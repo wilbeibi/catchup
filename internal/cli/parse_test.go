@@ -167,11 +167,6 @@ func TestParse(t *testing.T) {
 			want: Command{Action: "fork", Target: session.Target{Provider: "codex", SessionID: "019f-abc"}, Format: session.FormatMarkdown, Limit: DefaultLimit},
 		},
 		{
-			name: "fork query does not imply list mode",
-			args: []string{"fork", "codex", "-q", "auth"},
-			want: Command{Action: "fork", Target: session.Target{Provider: "codex", Query: "auth"}, Format: session.FormatMarkdown, Limit: DefaultLimit},
-		},
-		{
 			name: "fork into allows --full on the seed",
 			args: []string{"fork", "codex", "--into", "claude", "--full"},
 			want: Command{Action: "fork", Into: "claude", Full: true, Target: session.Target{Provider: "codex"}, Format: session.FormatMarkdown, Limit: DefaultLimit},
@@ -223,6 +218,9 @@ func TestParse(t *testing.T) {
 
 func TestParseRejects(t *testing.T) {
 	bad := [][]string{
+		{"fork", "codex", "--id", ""},
+		{"fork", "codex/1", "-q", ""},
+		{"fork", "-q", "auth"},
 		{"--id", "x"},                                                     // --id needs an explicit agent
 		{"agents://codex/latest"},                                         // legacy scheme
 		{"codex/019f-abcdef"},                                             // session id mistaken as a rank
@@ -241,7 +239,7 @@ func TestParseRejects(t *testing.T) {
 		{"-n", "5"},                                                       // -n without a listing, bare form
 		{"fork", "codex", "-n", "5"},                                      // -n without a listing, action form
 		{"claude", "59d0fbfa-5187-421b"},                                  // session id pasted as a second target
-		{"fork", "codex", "--list"},                                       // fork is not a render mode; -q covers listing needs
+		{"fork", "codex", "--list"},                                       // fork is not a render mode
 		{"fork", "codex", "--last", "1"},                                  // fork is not a trim mode
 		{"fork", "--last", "1"},                                           // same rejection without provider
 		{"fork", "codex", "--full"},                                       // --full only shapes an --into seed

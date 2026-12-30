@@ -78,7 +78,7 @@ func TestReadThread(t *testing.T) {
 
 	p := New()
 	roots := session.Roots{Codex: root}
-	src, err := p.Resolve(context.Background(), roots, "")
+	src, err := p.Resolve(context.Background(), roots, "sess-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestReadCompaction(t *testing.T) {
 	writeRollout(t, root, "rollout-2026-07-26T21-00-00-sess-2.jsonl", rolloutCompacted, time.Now())
 
 	p := New()
-	src, err := p.Resolve(context.Background(), session.Roots{Codex: root}, "")
+	src, err := p.Resolve(context.Background(), session.Roots{Codex: root}, "sess-2")
 	if err != nil {
 		t.Fatal(err)
 	}

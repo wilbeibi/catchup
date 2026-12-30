@@ -219,7 +219,7 @@ func TestListAndResolve(t *testing.T) {
 			}
 		})
 	}
-	src, err := p.Resolve(context.Background(), roots, "")
+	src, err := p.Resolve(context.Background(), roots, "new")
 	if err != nil || src.Ref.SessionID != "new" || src.Metadata["title"] != "grok support" || src.Metadata["native_title"] != "grok support" || src.Metadata["parent"] != "parent-0" || src.Metadata["relationship"] != "fork" || src.Metadata["model"] != "grok-build" || !src.UpdatedAt.Equal(fresh) {
 		t.Fatalf("newest source = %+v, %v", src, err)
 	}
@@ -256,10 +256,6 @@ func TestVisibility(t *testing.T) {
 			if _, err := p.Resolve(context.Background(), roots, "id"); err != nil {
 				t.Fatalf("explicit id: %v", err)
 			}
-			_, err = p.Resolve(context.Background(), roots, "")
-			if (err == nil) != tc.listed {
-				t.Errorf("newest error = %v; listed = %v", err, tc.listed)
-			}
 		})
 	}
 }
@@ -294,7 +290,7 @@ func TestIndexFallbacks(t *testing.T) {
 		})
 	}
 	p, roots := New(), session.Roots{Grok: t.TempDir()}
-	if _, err := p.Resolve(context.Background(), roots, ""); err == nil {
+	if _, err := p.Resolve(context.Background(), roots, "id"); err == nil {
 		t.Fatal("empty root resolved")
 	}
 	if rows, err := p.List(context.Background(), roots, session.ListOptions{}); err != nil || len(rows) != 0 {
@@ -472,8 +468,8 @@ func TestAgentHost(t *testing.T) {
 		}
 	}
 
-	// Hidden sessions (archived, subagent, husk) stay out of Resolve(""), but --id resolves them.
-	newest, err := p.Resolve(ctx, roots, "")
+	// Hidden sessions (archived, subagent, husk) stay out of List, but --id resolves them.
+	newest, err := p.Resolve(ctx, roots, rows[0].Ref.SessionID)
 	if err != nil || newest.Ref.SessionID != "host-fork" || newest.Metadata["native_title"] != "" {
 		t.Fatalf("newest = %+v, %v", newest, err)
 	}

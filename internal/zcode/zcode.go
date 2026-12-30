@@ -58,15 +58,15 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
+	if id == "" {
+		return session.Source{}, fmt.Errorf("zcode: missing session id")
+	}
 	db, path, err := open(roots.ZCode)
 	if err != nil {
 		return session.Source{}, err
 	}
 	defer db.Close()
 
-	if id == "" {
-		return latestSession(ctx, db, path)
-	}
 	return loadSession(ctx, db, path, id)
 }
 
@@ -133,16 +133,6 @@ func scanSession(path string, sc interface{ Scan(...any) error }) (session.Sourc
 	}, nil
 }
 
-func latestSession(ctx context.Context, db *sql.DB, path string) (session.Source, error) {
-	row := db.QueryRowContext(ctx,
-		`SELECT `+sessionColumns+` FROM session WHERE time_archived IS NULL ORDER BY time_updated DESC LIMIT 1`)
-	src, err := scanSession(path, row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return session.Source{}, errors.New("zcode: no sessions found")
-	}
-	return src, err
-}
-
 func loadSession(ctx context.Context, db *sql.DB, path, id string) (session.Source, error) {
 	row := db.QueryRowContext(ctx,
 		`SELECT `+sessionColumns+` FROM session WHERE id = ? AND time_archived IS NULL`, id)
@@ -163,7 +153,6 @@ func listSessions(ctx context.Context, db *sql.DB, path string, opts session.Lis
 	}
 	defer rows.Close()
 
-	q := strings.ToLower(opts.Query)
 	limit := opts.EffectiveLimit()
 	out := make([]session.Summary, 0, limit)
 	for rows.Next() {
@@ -177,27 +166,21 @@ func listSessions(ctx context.Context, db *sql.DB, path string, opts session.Lis
 		if !opts.MatchesCwd(src.Metadata["cwd"]) {
 			continue
 		}
-		// The query decides before the preview is fetched: a session the query
-		// rejects should cost one statement, not two.
-		var match *session.Match
-		if q != "" {
-			role, text, ok, err := matchText(ctx, db, src.Ref.SessionID, q)
+		// Search the same entries a read shows, including non-text parts.
+		if opts.Query != "" {
+			if !mayMatch(ctx, db, src.Ref.SessionID, opts) {
+				continue
+			}
+			t, err := readThread(ctx, db, src)
 			if err != nil {
 				return nil, err
 			}
-			if !ok {
-				continue
+			if row, ok := opts.Summarize(t); ok {
+				out = append(out, row)
 			}
-			match = opts.Excerpt(session.Entry{Kind: session.KindMessage, Role: role, Text: text})
+			continue
 		}
-		out = append(out, session.Summary{
-			Ref:       src.Ref,
-			UpdatedAt: src.UpdatedAt,
-			Title:     src.Metadata["title"],
-			Cwd:       src.Metadata["cwd"],
-			Preview:   firstText(ctx, db, src.Ref.SessionID),
-			Match:     match,
-		})
+		out = append(out, src.Summary(firstText(ctx, db, src.Ref.SessionID)))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -208,36 +191,21 @@ func listSessions(ctx context.Context, db *sql.DB, path string, opts session.Lis
 	return out, nil
 }
 
-// matchText returns the first message text in the session that contains the
-// query, and the role that wrote it, so a listing can quote the passage instead
-// of only reporting that one exists. The ordering is readThread's - message.sequence,
-// which this schema's doc calls the reliable field, not time_created - so the quoted
-// passage is the one a reader would meet first.
-//
-// The match itself stays in SQL, which keeps a queried listing from loading
-// sessions it is about to discard. SQLite's lower() folds ASCII only, so this
-// finds slightly less than the Go matcher would on a cased non-ASCII query; the
-// divergence predates excerpts and is unchanged by them.
-func matchText(ctx context.Context, db *sql.DB, sessionID, lowerQuery string) (role, text string, ok bool, err error) {
-	var mdata string
-	var txt sql.NullString
-	err = db.QueryRowContext(ctx,
-		`SELECT m.data, json_extract(p.data,'$.text')
-		   FROM part p JOIN message m ON p.message_id = m.id
-		   WHERE p.session_id = ?
-		     AND json_extract(p.data,'$.type') = 'text'
-		     AND instr(lower(json_extract(p.data,'$.text')), ?) > 0
-		   ORDER BY m.sequence, p.time_created, p.id
-		   LIMIT 1`,
-		sessionID, lowerQuery,
-	).Scan(&mdata, &txt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", false, nil
-	}
+// Only part data contributes searchable text. A cheap miss avoids joining
+// and decoding the entire conversation. Let readThread report database errors.
+func mayMatch(ctx context.Context, db *sql.DB, id string, opts session.ListOptions) bool {
+	rows, err := db.QueryContext(ctx, "SELECT data FROM part WHERE session_id = ?", id)
 	if err != nil {
-		return "", "", false, err
+		return true
 	}
-	return roleOf(mdata), txt.String, true, nil
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		if rows.Scan(&data) != nil || opts.MayMatchQuery(data) {
+			return true
+		}
+	}
+	return rows.Err() != nil
 }
 
 func firstText(ctx context.Context, db *sql.DB, sessionID string) string {

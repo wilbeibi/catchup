@@ -150,7 +150,7 @@ func testListAndRead(t *testing.T, stmts []string, summary string) {
 		t.Errorf("preview = %q", sums[0].Preview)
 	}
 
-	src, err := p.Resolve(ctx, roots, "")
+	src, err := p.Resolve(ctx, roots, "ses1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,12 +203,15 @@ func testQueryFilterAndResolveByID(t *testing.T, stmts []string) {
 		t.Fatalf("query filter failed: %+v", sums)
 	}
 
-	sums, err = p.List(ctx, roots, session.ListOptions{Query: "THERE"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sums) != 1 || sums[0].Ref.SessionID != "ses1" || sums[0].Match == nil || sums[0].Match.Role != session.RoleAssistant {
-		t.Fatalf("assistant text query failed: %+v", sums)
+	for _, tc := range []struct{ query, role, kind string }{
+		{"THERE", session.RoleAssistant, session.KindMessage},
+		{"pure Go", session.RoleUser, session.KindMessage},
+		{"FAIL proj", session.RoleTool, session.KindFailure},
+	} {
+		sums, err := p.List(ctx, roots, session.ListOptions{Query: tc.query})
+		if err != nil || len(sums) != 1 || sums[0].Ref.SessionID != "ses1" || sums[0].Match == nil || sums[0].Match.Role != tc.role || sums[0].Match.Kind != tc.kind {
+			t.Errorf("query %q: got %+v, %v; want ses1 %s %s", tc.query, sums, err, tc.role, tc.kind)
+		}
 	}
 
 	src, err := p.Resolve(ctx, roots, "ses2")

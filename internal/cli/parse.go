@@ -113,11 +113,17 @@ func Parse(args []string) (Command, error) {
 			if err != nil {
 				return cmd, err
 			}
+			if v == "" {
+				return cmd, errors.New("-q needs a non-empty query")
+			}
 			cmd.Target.Query = v
 		case "--id":
 			v, err := value()
 			if err != nil {
 				return cmd, err
+			}
+			if v == "" {
+				return cmd, errors.New("--id needs a non-empty session id")
 			}
 			cmd.Target.SessionID = v
 		case "--into":
@@ -378,16 +384,12 @@ func normalize(cmd *Command) error {
 		}
 	}
 	if cmd.Action == "fork" {
-		// fork launches an agent, so the render views make no sense on it.
-		// The selectors (-q, /rank, --id) pick the fork source exactly as
-		// they pick a read; the trims and --full apply only with --into,
-		// where they shape the seeded transcript.
 		intoFork := cmd.Into != ""
 		switch {
 		case cmd.Format == session.FormatAgent:
 			return errors.New("fork seeds agent output automatically; omit --agent")
 		case cmd.List:
-			return errors.New("fork cannot be combined with --list; fork -q lists the matches when several fit")
+			return errors.New("fork cannot be combined with --list")
 		case cmd.MetaOnly:
 			return errors.New("fork cannot be combined with -i")
 		case cmd.LastN > 0 && !intoFork:
@@ -428,8 +430,8 @@ func normalize(cmd *Command) error {
 		return errors.New("--id cannot be combined with a /rank selector")
 	case t.SessionID != "" && cmd.List:
 		return errors.New("--id cannot be combined with --list")
-	case t.SessionID != "" && t.Query != "" && cmd.Action == "fork":
-		return errors.New("fork --id selects the exact session to resume; -q does not apply")
+	case cmd.Action == "fork" && t.Query != "" && t.Rank == 0:
+		return errors.New("fork -q needs a rank, e.g. catchup fork codex/1 -q auth. To choose by ID, search with catchup -q <text>, then run catchup fork <agent> --id <id>")
 	case t.SessionID != "" && cmd.Dir != "":
 		return errors.New("--id selects one exact session; --dir does not apply")
 	case looksLikeRemoteDir(cmd.Dir):
@@ -448,8 +450,7 @@ func normalize(cmd *Command) error {
 		return errors.New("--agent cannot be combined with -i; agent output needs the transcript")
 	}
 
-	// -q implies list mode unless a concrete row was selected by rank or id —
-	// or the action is fork, where a bare query picks the fork source instead.
+	// -q implies list mode unless a concrete row was selected by rank or id.
 	// With a row selected, the same keyword narrows the read to the exchanges
 	// that hold it: one word, applied at whichever scope the command named.
 	if cmd.Action == "" && t.Query != "" && t.Rank == 0 && t.SessionID == "" {

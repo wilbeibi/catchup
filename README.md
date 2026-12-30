@@ -64,7 +64,7 @@ Agents: `claude` (cc) · `codex` · `copilot` · `cursor` · `cline` · `agy` (A
 
 `catchup grokbot --all-dirs` reads the active account's Grok Bot desktop cache; `grok` remains Grok Build. Bot chats have no local project directory. The cache can omit older messages, tool failures and compaction history; warnings describe these limits. Use `catchup fork grokbot --all-dirs --into codex` for a handoff. Native launch and local skill installation are unavailable.
 
-Omit `<agent>` and catchup uses whichever agent has the newest session in this directory. Inside a live session, that's usually the session you're in.
+Omit `<agent>` and catchup picks the agent with the newest session in this directory. When that agent supplies a saved current session ID, a default read opens it. A default `fork` always uses the newest session.
 
 **For you:** run in your terminal to re-enter a session:
 
@@ -98,7 +98,8 @@ Use `fork` to continue with the same agent and keep native session state. Use `f
 
 Every supported agent can supply a handoff. Amp, Grok Bot, ZCode, and DeepSeek Harness cannot be launched as interactive `--into` targets; save the transcript and open it in those tools instead.
 
-Select a search result by the ID it lists, with `--id`. Selecting it by rank needs the same `-q` and `--all-dirs`, and shows only the matching exchanges.
+To continue a search result, run `catchup codex -q "auth"`, then `catchup fork codex --id <id>` with the ID it lists. Even a single hit needs an explicit selection.
+You can also repeat the query and directory scope with a rank. `catchup codex/3 -q "auth"` reads the matching exchanges in the third result. `catchup fork codex/3 -q "auth"` continues that session in full.
 Listings show each session's directory and recorded parent or fork relationship.
 With `--all-dirs`, headless Antigravity runs (`agy -p`) that you have not continued appear only when no other agy session matches. Their own directory lists them as usual.
 Claude Code, Codex and Antigravity session names are searchable, including ones you changed. A title-only match opens the whole conversation.

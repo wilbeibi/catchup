@@ -230,7 +230,7 @@ func TestReadTornTail(t *testing.T) {
 	}
 }
 
-func TestResolveNewestAndByID(t *testing.T) {
+func TestListNewestAndResolveByID(t *testing.T) {
 	root := t.TempDir()
 	old := renameSession(transcript, "session-old", "/home/u/src/other")
 	writeSession(t, root, "--home-u-src-other--", "session-old", "session.jsonl", old, time.Now().Add(-2*time.Hour))
@@ -238,15 +238,12 @@ func TestResolveNewestAndByID(t *testing.T) {
 	writeSession(t, root, "--home-u-src-xurl--", subagentID, "session.jsonl", subagent, time.Now().Add(time.Hour))
 
 	p := New()
-	src, err := p.Resolve(context.Background(), session.Roots{DeepSeek: root}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if src.Ref.SessionID != "session-abc" {
-		t.Fatalf("newest = %q, want session-abc, never a subagent", src.Ref.SessionID)
+	rows, err := p.List(context.Background(), session.Roots{DeepSeek: root}, session.ListOptions{Limit: 1})
+	if err != nil || len(rows) != 1 || rows[0].Ref.SessionID != "session-abc" {
+		t.Fatalf("newest = %+v, %v; want session-abc, never a subagent", rows, err)
 	}
 
-	src, err = p.Resolve(context.Background(), session.Roots{DeepSeek: root}, subagentID)
+	src, err := p.Resolve(context.Background(), session.Roots{DeepSeek: root}, subagentID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +367,7 @@ func TestMigratedSession(t *testing.T) {
 
 func TestEmptyRoot(t *testing.T) {
 	p := New()
-	if _, err := p.Resolve(context.Background(), session.Roots{DeepSeek: t.TempDir()}, ""); err == nil {
+	if _, err := p.Resolve(context.Background(), session.Roots{DeepSeek: t.TempDir()}, "session-abc"); err == nil {
 		t.Fatal("resolve on empty root succeeded")
 	}
 	sums, err := p.List(context.Background(), session.Roots{DeepSeek: t.TempDir()}, session.ListOptions{})
@@ -393,7 +390,7 @@ func TestTitleFallsBackToCwdBase(t *testing.T) {
 	writeSession(t, root, "--home-u-src-xurl--", "session-abc", "session.jsonl", body, time.Now())
 
 	p := New()
-	src, err := p.Resolve(context.Background(), session.Roots{DeepSeek: root}, "")
+	src, err := p.Resolve(context.Background(), session.Roots{DeepSeek: root}, "session-abc")
 	if err != nil {
 		t.Fatal(err)
 	}

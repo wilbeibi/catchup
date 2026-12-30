@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,28 +55,25 @@ func TestDiscoveryAcrossDirectories(t *testing.T) {
 	if !strings.Contains(out, fxDir("/home/u/src/proj")) {
 		t.Fatalf("directory missing: %s", out)
 	}
+	// A matching record without an id must never resolve to the newer, unrelated session.
+	missing := strings.Replace(fxBody(rollout), `"id":"sess-1",`, "", 1)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "rollout-sess-1.jsonl"), []byte(missing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withForkRunner(t, func(_ context.Context, src session.Source, _ string, _ io.Reader, _, _ io.Writer) error {
+		t.Fatalf("missing id forked %q", src.Ref.SessionID)
+		return nil
+	})
+	if err := Run(context.Background(), []string{"fork", "codex/1", "--all-dirs", "-q", "hello"}, roots, nil, nil, nil, "test", "", nil, io.Discard, io.Discard); err == nil {
+		t.Error("selected a session for a match with no id")
+	}
 	for _, args := range [][]string{{"--all-dirs", "--dir", "."}, {"install-skill", "--all-dirs"}, {"fork", "--into", "codex", "--from", "x", "--all-dirs"}} {
 		if _, err := Parse(args); err == nil {
 			t.Fatalf("%v should reject conflicting scope", args)
 		}
 	}
 
-	// fork --all-dirs -q keeps directory lines and --all-dirs in its rerun hint,
-	// and omits the trailing "in <dir>" when no directory was scoped.
-	claudeRoots := claudeRoot(t)
 	var outBuf, errBuf bytes.Buffer
-	if err := Run(context.Background(), []string{"fork", "claude", "--all-dirs", "-q", "question"}, claudeRoots, nil, nil, nil, "test", fxDir("/elsewhere"), nil, &outBuf, &errBuf); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(outBuf.String(), "dir: "+fxDir("/home/u/proj")) {
-		t.Errorf("fork --all-dirs listing missing directory:\n%s", outBuf.String())
-	}
-	if !strings.Contains(errBuf.String(), `catchup fork claude/<rank> --all-dirs -q "question"`) {
-		t.Errorf("fork --all-dirs hint dropped --all-dirs: %s", errBuf.String())
-	}
-	if err := Run(context.Background(), []string{"fork", "claude", "--all-dirs", "-q", "no-such-term"}, claudeRoots, nil, nil, nil, "test", fxDir("/elsewhere"), nil, &outBuf, &errBuf); err == nil || strings.Contains(err.Error(), " in ") {
-		t.Errorf("fork --all-dirs 0-match error = %v, want no empty dir clause", err)
-	}
 	emptyRoots := session.ResolveRoots(func(string) string { return "" }, t.TempDir())
 	if err := Run(context.Background(), []string{"--all-dirs"}, emptyRoots, nil, nil, nil, "test", fxDir("/elsewhere"), nil, &outBuf, &errBuf); err == nil || strings.Contains(err.Error(), " in ") {
 		t.Errorf("--all-dirs empty error = %v, want no empty dir clause", err)

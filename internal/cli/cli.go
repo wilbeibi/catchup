@@ -63,6 +63,7 @@ FIND — which session (default: newest here)
 
 HAND OFF — continue the work
   fork [agent]        native resume, full state
+                      select a search hit by --id, or give a rank with -q
   --into <agent>      seed a different agent with the transcript; the same
                       agent, with --last/--since-compact, restarts it clean
   --from <src>        with --into: seed from a file, - (stdin), or http(s) URL
@@ -170,54 +171,29 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 		cwd, current = "", nil
 	}
 
-	if cmd.Action == "fork" {
-		if cmd.From != "" {
-			return forkFrom(ctx, cmd, launchDir, stdin, stdout, stderr)
-		}
-		src, ok, err := locateForkSource(ctx, roots, cmd, cwd, stdout, stderr)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil // several query matches: the listing printed is the answer
-		}
-		// Announced before the transcript read, early enough to interrupt.
-		announceFork(stderr, src, cmd.Into)
-		if cmd.Into != "" {
-			return forkInto(ctx, src, cmd, launchDir, stdin, stdout, stderr)
-		}
-		return runFork(ctx, src, cmd.Model, stdin, stdout, stderr)
+	if cmd.From != "" {
+		return forkFrom(ctx, cmd, launchDir, stdin, stdout, stderr)
 	}
-
 	if cmd.Action == "install-skill" {
 		return installSkill(cmd.Target.Provider, skillDirs, skillMD, stdout)
 	}
 
-	// A listing with no agent named spans every agent; the table's handles
-	// carry the agent name, so its rows stay selectable.
-	if cmd.Target.Provider == "" && cmd.List {
-		return listAcross(ctx, roots, cmd, cwd, stdout, stderr)
-	}
-
-	// With no agent named, the agent owning the newest session in cwd is the
-	// target; the normal locate below then re-selects within that provider, so
-	// -q and the trims all work against the detected agent.
-	if cmd.Target.Provider == "" {
-		src, err := newestAcross(ctx, roots, cwd)
-		if err != nil {
-			return err
-		}
-		cmd.Target.Provider = src.Ref.Provider
-	}
-
-	prov, err := selectProvider(cmd.Target.Provider)
-	if err != nil {
-		return err
-	}
-
 	if cmd.List {
 		opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: cmd.Limit, Show: cmd.Show}
-		summaries, err := prov.List(ctx, roots, opts)
+		var summaries []session.Summary
+		if cmd.Target.Provider == "" {
+			summaries, err = listAcross(ctx, roots, opts, stderr)
+			if err != nil && cmd.Format == session.FormatJSON {
+				fmt.Fprintln(stderr, "catchup:", err)
+				err = nil // an empty JSON listing is still a valid result
+			}
+		} else {
+			var prov session.Provider
+			prov, err = selectProvider(cmd.Target.Provider)
+			if err == nil {
+				summaries, err = prov.List(ctx, roots, opts)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -230,15 +206,26 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 		return render.List(stdout, cmd.Target.Provider, summaries, cmd.Format)
 	}
 
-	src, err := locate(ctx, prov, roots, cmd, cwd, current)
+	src, err := locate(ctx, roots, cmd, cwd, current)
 	if err != nil {
 		return err
+	}
+	if cmd.Action == "fork" {
+		announceFork(stderr, src, cmd.Into)
+		if cmd.Into != "" {
+			return forkInto(ctx, src, cmd, launchDir, stdin, stdout, stderr)
+		}
+		return runFork(ctx, src, cmd.Model, stdin, stdout, stderr)
 	}
 
 	if cmd.MetaOnly {
 		return render.Meta(stdout, src, cmd.Format)
 	}
 
+	prov, err := selectProvider(src.Ref.Provider)
+	if err != nil {
+		return err
+	}
 	thread, err := prov.Read(ctx, src)
 	if err != nil {
 		return err
@@ -269,51 +256,47 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 	return render.Thread(stdout, thread, cmd.Format)
 }
 
-// listAcross renders one time-ordered table spanning every provider's cwd
-// listing. Ranks stay per-agent — claude/2 selects the same session here as it
-// does in catchup claude --list — so only row order is merged, never the
-// numbering.
-func listAcross(ctx context.Context, roots session.Roots, cmd Command, cwd string, stdout, stderr io.Writer) error {
-	opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: cmd.Limit, Show: cmd.Show}
+// listAcross orders the per-agent lists by recency, keeping ranks local to
+// each agent. The first row identifies the default agent for reads and forks.
+func listAcross(ctx context.Context, roots session.Roots, opts session.ListOptions, stderr io.Writer) ([]session.Summary, error) {
 	var merged []session.Summary
-	for _, name := range session.Providers {
+	failures := make([]error, len(session.Providers))
+	for i, name := range session.Providers {
 		prov, _ := selectProvider(name) // session.Providers is the closed set selectProvider switches on
 		sums, err := prov.List(ctx, roots, opts)
 		if err != nil {
 			// A store that cannot be read means missing rows, not a failed
 			// listing: say so and show what the other agents have.
+			failures[i] = err
 			fmt.Fprintf(stderr, "catchup: %s sessions omitted: %v\n", name, err)
 			continue
 		}
-		for _, s := range sums {
-			if s.Ref.Provider == "" {
-				s.Ref.Provider = name
-			}
-			merged = append(merged, s)
-		}
+		merged = append(merged, sums...)
 	}
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].UpdatedAt.After(merged[j].UpdatedAt) })
-	if len(merged) > cmd.Limit {
-		merged = merged[:cmd.Limit]
+	if limit := opts.EffectiveLimit(); len(merged) > limit {
+		merged = merged[:limit]
 	}
-	// Nothing at all in this directory is a diagnosis, not an empty table:
-	// newestAcross's error names where each agent's sessions actually are. A
-	// query finding nothing is just a query finding nothing.
-	if len(merged) == 0 && cmd.Target.Query == "" {
-		if _, err := newestAcross(ctx, roots, cwd); err != nil {
-			if cmd.Format != session.FormatJSON {
-				return err
-			}
-			fmt.Fprintln(stderr, "catchup:", err)
+	if len(merged) > 0 || opts.Query != "" {
+		return merged, nil
+	}
+	// Looking outside the directory costs another list per agent. Only do
+	// that when the entire directory is empty and we will print the hints.
+	var b strings.Builder
+	b.WriteString("no sessions found")
+	if opts.Cwd != "" {
+		b.WriteString(" in ")
+		b.WriteString(opts.Cwd)
+	}
+	for i, name := range session.Providers {
+		err := failures[i]
+		if err == nil {
+			prov, _ := selectProvider(name)
+			err = noSessions(ctx, prov, roots, name, opts.Cwd)
 		}
+		fmt.Fprintf(&b, "\n  %v", err)
 	}
-	if len(merged) == 0 {
-		hintWiderSearch(stderr, cmd, cwd)
-	}
-	if cmd.AllDirs {
-		return render.ListAcrossDirs(stdout, "", merged, cmd.Format)
-	}
-	return render.List(stdout, "", merged, cmd.Format)
+	return nil, errors.New(b.String())
 }
 
 // hintWiderSearch says how a query that found nothing was narrowed. An empty
@@ -412,59 +395,6 @@ func selectProvider(name string) (session.Provider, error) {
 	}
 }
 
-// stampProvider fills a Source's provider name when the provider's Resolve
-// left it empty, so downstream dispatch (forkCommand, seed prompts) always
-// knows which agent the session belongs to.
-func stampProvider(src session.Source, name string) session.Source {
-	if src.Ref.Provider == "" {
-		src.Ref.Provider = name
-	}
-	return src
-}
-
-// newestAcross finds the single newest session in cwd across every provider.
-// It is what lets both a bare read and a bare fork omit the agent name.
-func newestAcross(ctx context.Context, roots session.Roots, cwd string) (session.Source, error) {
-	var latest session.Source
-	var have bool
-	var failures []error
-	for _, name := range session.Providers {
-		prov, err := selectProvider(name)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		src, err := newestInCwd(ctx, prov, roots, name, cwd)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		if !have || src.UpdatedAt.After(latest.UpdatedAt) {
-			latest, have = src, true
-		}
-	}
-	if have {
-		return latest, nil
-	}
-	if len(failures) > 0 {
-		// Every provider struck out; each failure line already carries its
-		// own hint (where that agent's sessions actually are, or that it has
-		// none), so the aggregate reads as a diagnosis, not a dead end.
-		var b strings.Builder
-		if cwd == "" {
-			b.WriteString("no sessions found")
-		} else {
-			fmt.Fprintf(&b, "no sessions found in %s", cwd)
-		}
-		for _, f := range failures {
-			b.WriteString("\n  ")
-			b.WriteString(f.Error())
-		}
-		return session.Source{}, errors.New(b.String())
-	}
-	return session.Source{}, fmt.Errorf("no agents available")
-}
-
 // installSkill writes skillMD's stub to "<dir>/catchup/SKILL.md" for one provider, or
 // for every provider in session.Providers when provider is "". Providers with no
 // entry in skillDirs are skipped rather than erroring, so the closed provider
@@ -511,29 +441,11 @@ func installSkill(provider string, skillDirs map[string]string, skillMD []byte, 
 	return nil
 }
 
-// newestInCwd resolves a provider's newest session in cwd. When there is
-// none, the error says where that provider's sessions actually are, so a
-// first run in the wrong directory ends with a next step instead of a dead
-// end.
-func newestInCwd(ctx context.Context, prov session.Provider, roots session.Roots, name, cwd string) (session.Source, error) {
-	sums, err := prov.List(ctx, roots, session.ListOptions{Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: 1})
-	if err != nil {
-		return session.Source{}, err
+func noSessions(ctx context.Context, prov session.Provider, roots session.Roots, name, cwd string) error {
+	if cwd == "" {
+		return fmt.Errorf("%s: no sessions anywhere", name)
 	}
-	if len(sums) == 0 {
-		if cwd == "" {
-			return session.Source{}, fmt.Errorf("%s: no sessions anywhere", name)
-		}
-		return session.Source{}, fmt.Errorf("%s: no sessions in %s; %s", name, cwd, absenceHint(ctx, prov, roots))
-	}
-	src, err := prov.Resolve(ctx, roots, sums[0].Ref.SessionID)
-	if err != nil {
-		return session.Source{}, err
-	}
-	if src.Ref.Provider == "" {
-		src.Ref.Provider = name
-	}
-	return src, nil
+	return fmt.Errorf("%s: no sessions in %s; %s", name, cwd, absenceHint(ctx, prov, roots))
 }
 
 // absenceHint reports where a provider's sessions are when the current
@@ -555,49 +467,50 @@ func absenceHint(ctx context.Context, prov session.Provider, roots session.Roots
 	return fmt.Sprintf("newest is in %s (%s)", where, s.UpdatedAt.Local().Format("2006-01-02 15:04"))
 }
 
-// resolveRank returns the rank-th Source (1-based) of the listing the provider
-// would produce for opts. Ranks resolve the same way for every provider — the
-// row order List returns — so the composition lives here once instead of
-// once per provider.
-func resolveRank(ctx context.Context, prov session.Provider, name string, roots session.Roots, opts session.ListOptions, rank int) (session.Source, error) {
-	if rank < 1 {
-		return session.Source{}, fmt.Errorf("%s: rank must be >= 1", name)
+// Explicit selectors win. For a default read, only the selected agent's
+// live session can override recency. An unsaved live session has no log.
+func locate(ctx context.Context, roots session.Roots, cmd Command, cwd string, current map[string]string) (session.Source, error) {
+	t := cmd.Target
+	rank := max(1, t.Rank)
+	opts := session.ListOptions{Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Query: t.Query, Limit: rank, Show: cmd.Show}
+	var rows []session.Summary
+	if t.Provider == "" {
+		var err error
+		rows, err = listAcross(ctx, roots, opts, io.Discard)
+		if err != nil {
+			return session.Source{}, err
+		}
+		t.Provider = rows[0].Ref.Provider
 	}
-	opts.Limit = rank
-	sums, err := prov.List(ctx, roots, opts)
+	prov, err := selectProvider(t.Provider)
 	if err != nil {
 		return session.Source{}, err
 	}
-	if rank > len(sums) {
-		return session.Source{}, fmt.Errorf("%s: rank %d out of range (%d matching sessions)", name, rank, len(sums))
+	if t.SessionID != "" {
+		return prov.Resolve(ctx, roots, t.SessionID)
 	}
-	return prov.Resolve(ctx, roots, sums[rank-1].Ref.SessionID)
-}
-
-// locate chooses the right Provider resolution method for the command's
-// selection mode. The precedence here mirrors the documented Target semantics:
-// explicit id, then rank, then newest. When cwd is set, the newest and rank
-// resolutions are scoped to sessions in that directory; --id bypasses the
-// directory filter.
-//
-// In the default case (no explicit selector) an injected current-session id for
-// this provider wins over "newest in cwd": only the agent that set it can tell
-// its live session from another of its sessions sharing the directory, which
-// recency cannot. Providers with no such signal fall through to newest-in-cwd.
-func locate(ctx context.Context, prov session.Provider, roots session.Roots, cmd Command, cwd string, current map[string]string) (session.Source, error) {
-	switch {
-	case cmd.Target.SessionID != "":
-		return prov.Resolve(ctx, roots, cmd.Target.SessionID)
-	case cmd.Target.Rank > 0:
-		opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Show: cmd.Show}
-		return resolveRank(ctx, prov, cmd.Target.Provider, roots, opts, cmd.Target.Rank)
-	case current[cmd.Target.Provider] != "":
-		// An unsaved session (codex exec --ephemeral) has an id but no log.
-		if src, err := prov.Resolve(ctx, roots, current[cmd.Target.Provider]); err == nil {
+	if id := current[t.Provider]; cmd.Action != "fork" && t.Rank == 0 && id != "" {
+		if src, err := prov.Resolve(ctx, roots, id); err == nil {
 			return src, nil
 		}
 	}
-	return newestInCwd(ctx, prov, roots, cmd.Target.Provider, cwd)
+	if rows == nil {
+		rows, err = prov.List(ctx, roots, opts)
+		if err != nil {
+			return session.Source{}, err
+		}
+	}
+	if t.Rank > len(rows) {
+		return session.Source{}, fmt.Errorf("%s: rank %d out of range (%d matching sessions)", t.Provider, rank, len(rows))
+	}
+	if len(rows) == 0 {
+		return session.Source{}, noSessions(ctx, prov, roots, t.Provider, cwd)
+	}
+	id := rows[rank-1].Ref.SessionID
+	if id == "" {
+		return session.Source{}, fmt.Errorf("%s: selected session has no id", t.Provider)
+	}
+	return prov.Resolve(ctx, roots, id)
 }
 
 // visible hides the optional entries --show did not ask for; every read goes

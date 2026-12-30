@@ -57,15 +57,15 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
-	files, err := sessionFiles(roots.PiAgent, id != "")
+	if id == "" {
+		return session.Source{}, fmt.Errorf("pi-agent: missing session id")
+	}
+	files, err := sessionFiles(roots.PiAgent, true)
 	if err != nil {
 		return session.Source{}, err
 	}
 	if len(files) == 0 {
 		return session.Source{}, fmt.Errorf("pi-agent: no sessions found under %s", roots.PiAgent)
-	}
-	if id == "" {
-		return readMeta(files[0])
 	}
 	if src, ok := findByID(files, id, true); ok {
 		return src, nil
@@ -156,13 +156,12 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 			}
 		}
 		t, err := readThread(fi)
-		if err != nil || !opts.Listable(&t) {
+		if err != nil {
 			continue
 		}
-		if !opts.Matches(t) {
-			continue
+		if row, ok := opts.Summarize(t); ok {
+			out = append(out, row)
 		}
-		out = append(out, opts.Summarize(t))
 	}
 	for i := range out {
 		out[i].Rank = i + 1

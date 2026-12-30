@@ -61,7 +61,7 @@ func TestCachedConversations(t *testing.T) {
 			if err != nil || len(rows) != 2 || rows[0].Ref.SessionID != "group" || rows[0].Cwd != "" || rows[1].Ref.SessionID != "old" {
 				t.Fatalf("rows = %+v, %v", rows, err)
 			}
-			src, err := p.Resolve(ctx, roots, "")
+			src, err := p.Resolve(ctx, roots, rows[0].Ref.SessionID)
 			if err != nil || src.Path != path {
 				t.Fatalf("resolve = %+v, %v", src, err)
 			}

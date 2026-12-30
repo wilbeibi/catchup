@@ -87,7 +87,7 @@ func TestListAndRead(t *testing.T) {
 		t.Errorf("preview = %q", sums[0].Preview)
 	}
 
-	src, err := p.Resolve(ctx, roots, "")
+	src, err := p.Resolve(ctx, roots, "ses1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +147,11 @@ func TestQueryFilterAndResolveByID(t *testing.T) {
 	}
 	if len(sums) != 1 || sums[0].Ref.SessionID != "ses2" {
 		t.Fatalf("query filter failed: %+v", sums)
+	}
+
+	sums, err = p.List(ctx, roots, session.ListOptions{Query: "user_requested"})
+	if err != nil || len(sums) != 1 || sums[0].Ref.SessionID != "ses1" || sums[0].Match == nil || sums[0].Match.Kind != session.KindCompact {
+		t.Fatalf("compaction search = %+v, %v", sums, err)
 	}
 
 	src, err := p.Resolve(ctx, roots, "ses2")
@@ -230,7 +235,7 @@ func TestModelIsLastRecorded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			roots := session.Roots{ZCode: makeModelDB(t, tc.answers)}
 			p := New()
-			src, err := p.Resolve(context.Background(), roots, "")
+			src, err := p.Resolve(context.Background(), roots, "sm")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -278,9 +283,7 @@ func makeOutOfOrderDB(t *testing.T) string {
 	return root
 }
 
-// The quoted match is found by its own SQL statement, so it can disagree with the
-// transcript about which message comes first. It must not: a row that quotes the
-// second passage sends the reader looking for text they will meet later.
+// The first match follows message sequence even when timestamps disagree.
 func TestMatchFollowsTranscriptOrder(t *testing.T) {
 	roots := session.Roots{ZCode: makeOutOfOrderDB(t)}
 	p := New()
@@ -298,7 +301,7 @@ func TestMatchFollowsTranscriptOrder(t *testing.T) {
 			sums[0].Match.Role, session.RoleUser)
 	}
 
-	src, err := p.Resolve(ctx, roots, "")
+	src, err := p.Resolve(ctx, roots, "s1")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -163,7 +163,7 @@ func TestDefaultTitleIsIgnored(t *testing.T) {
 	root := t.TempDir()
 	writeChat(t, root, "ws1", "chat-a", "New Agent", "/w", time.Now().UnixMilli(), chatMessages)
 
-	src, err := New().Resolve(context.Background(), session.Roots{Cursor: root}, "")
+	src, err := New().Resolve(context.Background(), session.Roots{Cursor: root}, "chat-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,11 +381,8 @@ func TestDesktopHistory(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Ref.SessionID != "same-id" {
 		t.Errorf("CLI history with unreadable desktop: rows = %+v, %v", rows, err)
 	}
-	for _, id := range []string{"", "same-id"} {
-		src, err := p.Resolve(ctx, roots, id)
-		if err != nil || src.Ref.SessionID != "same-id" || len(src.Warnings) == 0 {
-			t.Errorf("CLI resolve %q with unreadable desktop = %+v, %v", id, src, err)
-		}
+	if src, err := p.Resolve(ctx, roots, "same-id"); err != nil || src.Ref.SessionID != "same-id" || len(src.Warnings) == 0 {
+		t.Errorf("CLI resolve with unreadable desktop = %+v, %v", src, err)
 	}
 	if _, err := p.Resolve(ctx, roots, "ide:same-id"); err == nil {
 		t.Error("explicit desktop selection hid its error")
@@ -451,9 +448,6 @@ func TestGrokSwitchResolveByID(t *testing.T) {
 			}
 			if rows, err := p.List(ctx, roots, session.ListOptions{}); err != nil || len(rows) != 0 {
 				t.Fatalf("cursor List must not duplicate grok agent-host sessions: %+v, %v", rows, err)
-			}
-			if _, err := p.Resolve(ctx, roots, ""); err == nil {
-				t.Fatal("bare cursor Resolve must not claim grok agent-host sessions")
 			}
 			if tc.ok {
 				if src.Ref.Provider != session.ProviderCursor || src.Ref.SessionID != "host-1" {

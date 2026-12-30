@@ -29,9 +29,9 @@
 // final line; reading stops there and keeps the parsed prefix.
 //
 // A subagent's child session is a session of its own whose header adds origin
-// "subagent" and its parentSession. dsh's session list hides it, and so do List
-// and Resolve without an id; Resolve by id still finds it. A user's fork also
-// records a parentSession, but no origin, so it stays listed.
+// "subagent" and its parentSession. List hides it as dsh does. Resolve by id
+// still finds it. A user's fork records a parentSession without an origin,
+// so it stays listed.
 //
 // Visible on the timeline: user/message events whose data.source.kind is
 // "user" (other kinds are injected context, not conversation: runtime-context
@@ -88,20 +88,15 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 	if len(files) == 0 {
 		return session.Source{}, fmt.Errorf("deepseek: no sessions found under %s", roots.DeepSeek)
 	}
-	if id != "" {
-		for _, fi := range files {
-			if fi.id == id {
-				return readMeta(fi)
+	for _, fi := range files {
+		if fi.id == id {
+			src, err := readMeta(fi)
+			if err != nil || src.Ref.SessionID == id {
+				return src, err
 			}
 		}
-		return session.Source{}, fmt.Errorf("deepseek: no session with id %q", id)
 	}
-	for _, fi := range files {
-		if src, err := readMeta(fi); err != nil || !isSubagent(src) {
-			return src, err
-		}
-	}
-	return session.Source{}, fmt.Errorf("deepseek: no sessions found under %s", roots.DeepSeek)
+	return session.Source{}, fmt.Errorf("deepseek: no session with id %q", id)
 }
 
 func (p *Provider) Read(ctx context.Context, src session.Source) (session.Thread, error) {
@@ -127,13 +122,12 @@ func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.L
 			break
 		}
 		t, err := readThread(fi)
-		if err != nil || len(t.Entries) == 0 || isSubagent(t.Source) {
+		if err != nil || isSubagent(t.Source) {
 			continue
 		}
-		if !opts.Matches(t) {
-			continue
+		if row, ok := opts.Summarize(t); ok {
+			out = append(out, row)
 		}
-		out = append(out, opts.Summarize(t))
 	}
 	for i := range out {
 		out[i].Rank = i + 1

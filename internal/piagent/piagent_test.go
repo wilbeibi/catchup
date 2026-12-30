@@ -169,9 +169,9 @@ func TestListPiAgentSessions(t *testing.T) {
 	if sums[0].Rank != 1 || sums[0].Preview != "support pi agent" {
 		t.Fatalf("summary fields = %+v", sums[0])
 	}
-	for id, want := range map[string]string{"": "019f-pi", "child": "child"} {
-		if src, err := p.Resolve(context.Background(), session.Roots{PiAgent: root}, id); err != nil || src.Ref.SessionID != want {
-			t.Errorf("Resolve(%q) = %+v, %v, want %s", id, src.Ref, err, want)
+	for _, id := range []string{"019f-pi", "child"} {
+		if src, err := p.Resolve(context.Background(), session.Roots{PiAgent: root}, id); err != nil || src.Ref.SessionID != id {
+			t.Errorf("Resolve(%q) = %+v, %v, want %s", id, src.Ref, err, id)
 		}
 	}
 	for _, show := range [][]string{nil, {session.KindToolCall}} {
@@ -220,7 +220,7 @@ func TestCompactionSeamFallsBack(t *testing.T) {
 	writeTranscript(t, root, "proj", "s.jsonl", body, time.Now())
 
 	p := New()
-	src, err := p.Resolve(context.Background(), session.Roots{PiAgent: root}, "")
+	src, err := p.Resolve(context.Background(), session.Roots{PiAgent: root}, "019f-pi")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestUnrecognizedRecordType(t *testing.T) {
 	writeTranscript(t, root, "proj", "s.jsonl", body, time.Now())
 
 	p := New()
-	src, err := p.Resolve(context.Background(), session.Roots{PiAgent: root}, "")
+	src, err := p.Resolve(context.Background(), session.Roots{PiAgent: root}, "019f-pi")
 	if err != nil {
 		t.Fatal(err)
 	}

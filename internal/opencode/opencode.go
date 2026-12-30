@@ -65,6 +65,9 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
+	if id == "" {
+		return session.Source{}, fmt.Errorf("opencode: missing session id")
+	}
 	db, path, err := open(roots.OpenCode)
 	if err != nil {
 		return session.Source{}, err
@@ -75,9 +78,6 @@ func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) 
 		return session.Source{}, err
 	}
 
-	if id == "" {
-		return latestSession(ctx, db, path, v2)
-	}
 	return loadSession(ctx, db, path, v2, id)
 }
 
@@ -95,10 +95,14 @@ func (p *Provider) Read(ctx context.Context, src session.Source) (session.Thread
 	if err != nil {
 		return session.Thread{}, err
 	}
-	if v2 {
-		return readThreadV2(ctx, db, src)
+	if !v2 {
+		return readThread(ctx, db, src)
 	}
-	return readThread(ctx, db, src)
+	parts, err := hasTable(ctx, db, "session_part")
+	if err != nil {
+		return session.Thread{}, err
+	}
+	return readThreadV2(ctx, db, src, parts)
 }
 
 func (p *Provider) List(ctx context.Context, roots session.Roots, opts session.ListOptions) ([]session.Summary, error) {
@@ -179,15 +183,6 @@ func scanSession(path string, sc interface{ Scan(...any) error }) (session.Sourc
 	}, nil
 }
 
-func latestSession(ctx context.Context, db *sql.DB, path string, v2 bool) (session.Source, error) {
-	row := db.QueryRowContext(ctx, selectSessions(v2)+` WHERE time_archived IS NULL ORDER BY time_updated DESC LIMIT 1`)
-	src, err := scanSession(path, row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return session.Source{}, errors.New("opencode: no sessions found")
-	}
-	return src, err
-}
-
 func loadSession(ctx context.Context, db *sql.DB, path string, v2 bool, id string) (session.Source, error) {
 	row := db.QueryRowContext(ctx, selectSessions(v2)+` WHERE id = ?`, id)
 	src, err := scanSession(path, row)
@@ -205,20 +200,19 @@ func listSessions(ctx context.Context, db *sql.DB, path string, v2 bool, opts se
 		return nil, err
 	}
 	defer rows.Close()
-	matchText, firstText := matchText, firstText
+	read, preview := readThread, firstText
 	if v2 {
 		parts, err := hasTable(ctx, db, "session_part")
 		if err != nil {
 			return nil, err
 		}
 		texts := v2Texts(parts)
-		matchText = func(ctx context.Context, db *sql.DB, id, q string) (string, string, bool, error) {
-			return matchTextV2(ctx, db, texts, id, q)
+		read = func(ctx context.Context, db *sql.DB, src session.Source) (session.Thread, error) {
+			return readThreadV2(ctx, db, src, parts)
 		}
-		firstText = func(ctx context.Context, db *sql.DB, id string) string { return firstTextV2(ctx, db, texts, id) }
+		preview = func(ctx context.Context, db *sql.DB, id string) string { return firstTextV2(ctx, db, texts, id) }
 	}
 
-	q := strings.ToLower(opts.Query)
 	limit := opts.EffectiveLimit()
 	out := make([]session.Summary, 0, limit)
 	for rows.Next() {
@@ -232,28 +226,18 @@ func listSessions(ctx context.Context, db *sql.DB, path string, v2 bool, opts se
 		if !opts.MatchesCwd(src.Metadata["cwd"]) {
 			continue
 		}
-		// The query decides before the preview is fetched: a session the query
-		// rejects should cost one statement, not two.
-		var match *session.Match
-		if q != "" {
-			role, text, ok, err := matchText(ctx, db, src.Ref.SessionID, q)
+		// Search the same entries a read shows, including non-text parts.
+		if opts.Query != "" {
+			t, err := read(ctx, db, src)
 			if err != nil {
 				return nil, err
 			}
-			if !ok {
-				continue
+			if row, ok := opts.Summarize(t); ok {
+				out = append(out, row)
 			}
-			match = opts.Excerpt(session.Entry{Kind: session.KindMessage, Role: role, Text: text})
+			continue
 		}
-		out = append(out, session.Summary{
-			Ref:       src.Ref,
-			UpdatedAt: src.UpdatedAt,
-			Title:     src.Metadata["title"],
-			Cwd:       src.Metadata["cwd"],
-			Parent:    src.Metadata["parent"],
-			Preview:   firstText(ctx, db, src.Ref.SessionID),
-			Match:     match,
-		})
+		out = append(out, src.Summary(preview(ctx, db, src.Ref.SessionID)))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -262,37 +246,6 @@ func listSessions(ctx context.Context, db *sql.DB, path string, v2 bool, opts se
 		out[i].Rank = i + 1
 	}
 	return out, nil
-}
-
-// matchText returns the first message text in the session that contains the
-// query, and the role that wrote it, so a listing can quote the passage instead
-// of only reporting that one exists. The ordering is readThread's, so the quoted
-// passage is the one a reader would meet first.
-//
-// The match itself stays in SQL, which keeps a queried listing from loading
-// sessions it is about to discard. SQLite's lower() folds ASCII only, so this
-// finds slightly less than the Go matcher would on a cased non-ASCII query; the
-// divergence predates excerpts and is unchanged by them.
-func matchText(ctx context.Context, db *sql.DB, sessionID, lowerQuery string) (role, text string, ok bool, err error) {
-	var mdata string
-	var txt sql.NullString
-	err = db.QueryRowContext(ctx,
-		`SELECT m.data, json_extract(p.data,'$.text')
-		   FROM part p JOIN message m ON p.message_id = m.id
-		   WHERE p.session_id = ?
-		     AND json_extract(p.data,'$.type') = 'text'
-		     AND instr(lower(json_extract(p.data,'$.text')), ?) > 0
-		   ORDER BY m.time_created, p.time_created, p.id
-		   LIMIT 1`,
-		sessionID, lowerQuery,
-	).Scan(&mdata, &txt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", false, nil
-	}
-	if err != nil {
-		return "", "", false, err
-	}
-	return roleOf(mdata), txt.String, true, nil
 }
 
 func firstText(ctx context.Context, db *sql.DB, sessionID string) string {
@@ -314,35 +267,20 @@ func firstText(ctx context.Context, db *sql.DB, sessionID string) string {
 // or, when parts is set, in session_part.
 func v2Texts(parts bool) string {
 	q := `
-	SELECT seq, 0 AS item, type AS role, json_extract(data,'$.text') AS text
+	SELECT seq, 0 AS item, json_extract(data,'$.text') AS text
 	  FROM session_message WHERE session_id = ?1 AND type = 'user'
 	UNION ALL
-	SELECT m.seq, c.key, m.type, json_extract(c.value,'$.text')
+	SELECT m.seq, c.key, json_extract(c.value,'$.text')
 	  FROM session_message m, json_each(m.data,'$.content') c
 	  WHERE m.session_id = ?1 AND m.type = 'assistant' AND json_extract(c.value,'$.type') = 'text'`
 	if parts {
 		q += `
 	UNION ALL
-	SELECT m.seq, p.ordinal, m.type, json_extract(p.data,'$.text')
+	SELECT m.seq, p.ordinal, json_extract(p.data,'$.text')
 	  FROM session_message m JOIN session_part p ON p.message_id = m.id
 	  WHERE m.session_id = ?1 AND m.type = 'assistant' AND p.type = 'text'`
 	}
 	return q
-}
-
-// matchTextV2 is matchText over the 2.x tables.
-func matchTextV2(ctx context.Context, db *sql.DB, texts, sessionID, lowerQuery string) (role, text string, ok bool, err error) {
-	err = db.QueryRowContext(ctx,
-		`SELECT role, text FROM (`+texts+`) WHERE instr(lower(text), ?2) > 0 ORDER BY seq, item LIMIT 1`,
-		sessionID, lowerQuery,
-	).Scan(&role, &text)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", false, nil
-	}
-	if err != nil {
-		return "", "", false, err
-	}
-	return role, text, true, nil
 }
 
 func firstTextV2(ctx context.Context, db *sql.DB, texts, sessionID string) string {
@@ -428,11 +366,7 @@ func readThread(ctx context.Context, db *sql.DB, src session.Source) (session.Th
 	return session.Thread{Source: src, Entries: entries, Warnings: unknown.AppendTo(nil)}, nil
 }
 
-func readThreadV2(ctx context.Context, db *sql.DB, src session.Source) (session.Thread, error) {
-	hasParts, err := hasTable(ctx, db, "session_part")
-	if err != nil {
-		return session.Thread{}, err
-	}
+func readThreadV2(ctx context.Context, db *sql.DB, src session.Source, hasParts bool) (session.Thread, error) {
 	parts := `'[]'`
 	if hasParts {
 		parts = `(SELECT json_group_array(json(data) ORDER BY ordinal) FROM session_part WHERE message_id = m.id)`

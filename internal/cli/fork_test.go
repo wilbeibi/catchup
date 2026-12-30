@@ -361,64 +361,29 @@ func TestRunForkSelectors(t *testing.T) {
 	roots := codexPairRoot(t)
 	cwd := fxDir("/home/u/src/proj")
 
-	// fork runs one invocation against a capturing fork runner and reports
-	// what (if anything) was dispatched alongside both output streams.
-	fork := func(args ...string) (src session.Source, forked bool, out, errOut string, err error) {
-		withForkRunner(t, func(ctx context.Context, s session.Source, model string, stdin io.Reader, stdout, stderr io.Writer) error {
-			src, forked = s, true
-			return nil
-		})
-		var o, e bytes.Buffer
-		err = Run(context.Background(), args, roots, nil, nil, nil, "test", cwd, nil, &o, &e)
-		return src, forked, o.String(), e.String(), err
-	}
-
-	// A rank indexes the cwd listing, same as a read.
-	src, forked, _, _, err := fork("fork", "codex/2")
-	if err != nil || !forked || src.Ref.SessionID != "sess-auth" {
-		t.Errorf("fork codex/2 = %v %v %v, want sess-auth", src.Ref, forked, err)
-	}
-
-	// A unique query hit forks immediately.
-	src, forked, _, _, err = fork("fork", "codex", "-q", "auth")
-	if err != nil || !forked || src.Ref.SessionID != "sess-auth" {
-		t.Errorf("fork codex -q auth = %v %v %v, want sess-auth", src.Ref, forked, err)
-	}
-
-	// The query works without an agent name: detection picks the provider,
-	// the query picks the session within it.
-	src, forked, _, _, err = fork("fork", "-q", "auth")
-	if err != nil || !forked || src.Ref.SessionID != "sess-auth" {
-		t.Errorf("fork -q auth = %v %v %v, want sess-auth", src.Ref, forked, err)
-	}
-
-	// --id resolves the exact session.
-	src, forked, _, _, err = fork("fork", "codex", "--id", "sess-parser")
-	if err != nil || !forked || src.Ref.SessionID != "sess-parser" {
-		t.Errorf("fork codex --id sess-parser = %v %v %v, want sess-parser", src.Ref, forked, err)
-	}
-
-	// Several query hits fork nothing: the listing plus a rerun hint is the
-	// answer, and the exit is clean.
-	_, forked, out, errOut, err := fork("fork", "codex", "-q", "the")
-	if err != nil {
-		t.Fatalf("ambiguous fork query errored: %v", err)
-	}
-	if forked {
-		t.Error("ambiguous fork query must not fork")
-	}
-	for _, want := range []string{"fix the auth flow", "refactor the parser pipeline"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("ambiguous fork listing missing %q:\n%s", want, out)
+	var launched string
+	withForkRunner(t, func(ctx context.Context, s session.Source, model string, stdin io.Reader, stdout, stderr io.Writer) error {
+		launched = s.Ref.SessionID
+		return nil
+	})
+	current := map[string]string{session.ProviderCodex: "sess-auth"}
+	for _, tc := range []struct {
+		args []string
+		want string // empty means reject before launch
+	}{
+		{[]string{"fork"}, "sess-parser"},
+		{[]string{"fork", "codex/2"}, "sess-auth"},
+		{[]string{"fork", "codex/1", "-q", "auth"}, "sess-auth"},
+		{[]string{"fork", "codex", "--id", "sess-auth"}, "sess-auth"},
+		{[]string{"fork", "codex", "-q", "auth"}, ""},
+		{[]string{"fork", "codex", "--all-dirs", "-q", "the"}, ""},
+		{[]string{"fork", "codex", "-q", "nonexistent-topic"}, ""},
+	} {
+		launched = ""
+		err := Run(context.Background(), tc.args, roots, current, nil, nil, "test", cwd, nil, io.Discard, io.Discard)
+		if (err != nil) != (tc.want == "") || launched != tc.want {
+			t.Errorf("%v launched %q, err %v, want %q", tc.args, launched, err, tc.want)
 		}
-	}
-	if !strings.Contains(errOut, "rerun as catchup fork codex/<rank>") {
-		t.Errorf("ambiguous fork hint missing:\n%s", errOut)
-	}
-
-	// A query matching nothing is an error, not a silent no-op.
-	if _, _, _, _, err := fork("fork", "codex", "-q", "nonexistent-topic"); err == nil {
-		t.Error("fork with a no-hit query should error")
 	}
 }
 

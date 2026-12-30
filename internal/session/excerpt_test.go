@@ -158,21 +158,17 @@ func TestIndexFoldFolding(t *testing.T) {
 
 // A query is answered by one entry, not by the transcript with its entries run
 // together. The only queries that changes are the ones carrying a newline.
-func TestMatchesQueryIsPerEntry(t *testing.T) {
+func TestSummaryQueryIsPerEntry(t *testing.T) {
 	th := Thread{Entries: []Entry{{Text: "first turn"}, {Text: "second turn"}}}
-	for _, q := range []string{"first turn", "second", "TURN"} {
-		if !query(q).MatchesQuery(th) {
-			t.Errorf("MatchesQuery(%q) = false, want true", q)
+	for _, q := range []string{"", "first turn", "second", "TURN"} {
+		if _, ok := query(q).Summarize(th); !ok {
+			t.Errorf("no row for query %q", q)
 		}
 	}
-	if query("absent").MatchesQuery(th) {
-		t.Error("MatchesQuery matched an absent query")
-	}
-	if !query("").MatchesQuery(th) {
-		t.Error("an empty query must match everything")
-	}
-	if query("first turn\nsecond").MatchesQuery(th) {
-		t.Error("a query spanning two entries matched; per-entry matching should refuse it")
+	for _, q := range []string{"absent", "first turn\nsecond"} {
+		if _, ok := query(q).Summarize(th); ok {
+			t.Errorf("no entry contains %q", q)
+		}
 	}
 }
 
@@ -183,8 +179,8 @@ func TestSummarizeAttachesTheFirstMatch(t *testing.T) {
 		{Kind: KindMessage, Role: RoleUser, Text: "start the egress work"},
 		{Kind: KindMessage, Role: RoleAssistant, Text: "egress done"},
 	}}
-	s := query("egress").Summarize(th)
-	if s.Match == nil {
+	s, ok := query("egress").Summarize(th)
+	if !ok || s.Match == nil {
 		t.Fatal("Summarize attached no match")
 	}
 	if s.Match.Text != th.Entries[0].Text {
@@ -196,7 +192,7 @@ func TestSummarizeAttachesTheFirstMatch(t *testing.T) {
 	if s.Preview != th.Entries[0].Text {
 		t.Errorf("Preview = %q, want the opening message: a match must not overwrite it", s.Preview)
 	}
-	if plain := (ListOptions{}).Summarize(th); plain.Match != nil {
+	if plain, ok := (ListOptions{}).Summarize(th); !ok || plain.Match != nil {
 		t.Errorf("a listing with no query carried a match: %+v", plain.Match)
 	}
 }

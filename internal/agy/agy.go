@@ -29,7 +29,7 @@
 // Metadata comes from <root>/conversation_summaries.db (opened read-only via
 // internal/sqlitedb for WAL visibility): native title, workspace_uris, and
 // subagent hierarchy (parent_conversation_id, nesting_depth, agent_name).
-// Subagents marked there are hidden from List and bare Resolve, while explicit
+// Subagents marked there are hidden from List, while explicit
 // Resolve(id) still returns them with their parent/role metadata. Headless runs
 // (agy -p) that nobody has resumed, marked from agy 1.6.4 on, bury the user's
 // own sessions when scripts start them. So a List across directories holds them
@@ -68,27 +68,14 @@ func New() *Provider { return &Provider{} }
 var _ session.Provider = (*Provider)(nil)
 
 func (p *Provider) Resolve(ctx context.Context, roots session.Roots, id string) (session.Source, error) {
-	// The transcript path is a pure function of the conversation id, so an
-	// explicit id needs no enumeration.
-	if id != "" {
-		fi, err := transcriptOf(roots.Agy, id)
-		if err != nil {
-			return session.Source{}, fmt.Errorf("agy: no session with id %q", id)
-		}
-		return resolveSource(fi, loadSummaries(roots.Agy), loadHistory(roots.Agy)), nil
+	if id == "" {
+		return session.Source{}, fmt.Errorf("agy: missing session id")
 	}
-	files, err := sessionFiles(roots.Agy)
+	fi, err := transcriptOf(roots.Agy, id)
 	if err != nil {
-		return session.Source{}, err
+		return session.Source{}, fmt.Errorf("agy: no session with id %q", id)
 	}
-	db := loadSummaries(roots.Agy)
-	h := loadHistory(roots.Agy)
-	for _, fi := range files {
-		if !isSubagent(sourceOf(fi, db, h)) {
-			return resolveSource(fi, db, h), nil
-		}
-	}
-	return session.Source{}, fmt.Errorf("agy: no sessions found under %s", roots.Agy)
+	return resolveSource(fi, loadSummaries(roots.Agy), loadHistory(roots.Agy)), nil
 }
 
 // resolveSource builds a Source for one transcript, paying one extra
@@ -518,10 +505,9 @@ func listSessions(root string, opts session.ListOptions, headless bool) ([]sessi
 		applyStart(&src, entries, h)
 		finalizeTitle(&src)
 		t := session.Thread{Source: src, Entries: entries}
-		if !opts.Listable(&t) || !opts.Matches(t) {
-			continue
+		if row, ok := opts.Summarize(t); ok {
+			out = append(out, row)
 		}
-		out = append(out, opts.Summarize(t))
 	}
 	for i := range out {
 		out[i].Rank = i + 1
