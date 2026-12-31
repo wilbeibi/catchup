@@ -1,0 +1,45 @@
+internal/agy/agy.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 495
+internal/session/excerpt.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 53,97,116,160-168,207,211
+README.md
+  s_8883d43ab168d8::t_e0e8d88e06c49f 92
+internal/cli/parse.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 119-123
+internal/session/prefilter.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 45-53,64-68
+  s_8883d43ab168d8::t_e0e8d88e06c49f 60
+internal/cli/cli_test.go
+  s_8883d43ab168d8::t_8c7b278b60b26c 828-839
+internal/session/session.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 101,267,271,385-386,391
+internal/cli/cli.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 184,242-245,247,320-327,341,501,575,609-610
+  s_8883d43ab168d8::t_e0e8d88e06c49f 58-59
+SKILL.md
+  s_8883d43ab168d8::t_e0e8d88e06c49f 22
+internal/cli/clamp.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 67,74,108,131,133,151,174
+internal/codex/codex.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 223,340,345
+internal/render/render.go
+  s_8883d43ab168d8::t_bbfd7985f107e9 54
+internal/session/prefilter_test.go
+  s_8883d43ab168d8::t_e0e8d88e06c49f 16,18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "26afe106ea36c5d4b45fec48b178ae81de4309be",
+  "prompts": {},
+  "sessions": {
+    "s_8883d43ab168d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ce64-6dde-73b3-8d54-972820b59500",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Hongyi Shen <wilbeibi@gmail.com>"
+    }
+  }
+}
