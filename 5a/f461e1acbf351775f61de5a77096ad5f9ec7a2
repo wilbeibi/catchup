@@ -1,0 +1,30 @@
+internal/piagent/piagent.go
+  s_8883d43ab168d8::t_795f7beb76e2ac 148,153-154
+internal/session/prefilter_test.go
+  s_8883d43ab168d8::t_ffb89b691f79c9 15-27
+internal/codex/codex.go
+  s_8883d43ab168d8::t_795f7beb76e2ac 345
+  s_8883d43ab168d8::t_4a2d910bd85e5f 244,289,333,340-342,346-347,351-352,354-355,359-362
+internal/session/prefilter.go
+  s_8883d43ab168d8::t_4a2d910bd85e5f 5,48,53-55,69-71,76-84,88-104
+  s_8883d43ab168d8::t_795f7beb76e2ac 6,49-52,56-68,72-75,85-87
+  s_8883d43ab168d8::t_b11896866437bd 105
+internal/claude/claude.go
+  s_8883d43ab168d8::t_795f7beb76e2ac 144,149-150
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5af461e1acbf351775f61de5a77096ad5f9ec7a2",
+  "prompts": {},
+  "sessions": {
+    "s_8883d43ab168d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ce64-6dde-73b3-8d54-972820b59500",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Hongyi Shen <wilbeibi@gmail.com>"
+    }
+  }
+}
