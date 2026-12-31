@@ -47,6 +47,7 @@ which session, how much of it, and as what.
 RECAP — how much of the session (default: all of it)
   --since-compact     what the agent resumed with after compacting
   --last <N>          just the last N exchanges
+  --max-bytes <N>     refuse a larger transcript without printing it (1K = 1024 bytes)
   --full              oversized messages whole, not clamped
   --show tools        the agent's tool calls (agy, claude, codex, cursor, grok,
                       pi-agent) and failures too; -q then searches the calls
@@ -255,7 +256,31 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 	if !cmd.Full && cmd.Format != session.FormatJSON {
 		thread = clampEntries(thread, query)
 	}
-	return render.Thread(stdout, thread, cmd.Format)
+	if cmd.MaxBytes == 0 {
+		return render.Thread(stdout, thread, cmd.Format)
+	}
+	out := transcriptBuffer{limit: cmd.MaxBytes}
+	if err := render.Thread(&out, thread, cmd.Format); err != nil {
+		return err
+	}
+	if out.size > out.limit {
+		return fmt.Errorf("%s --id %s rendered %d bytes (limit %d); try a smaller --last N or a narrower -q query", src.Ref.Provider, src.Ref.SessionID, out.size, out.limit)
+	}
+	_, err = stdout.Write(out.data)
+	return err
+}
+
+type transcriptBuffer struct {
+	data        []byte
+	size, limit int64
+}
+
+func (b *transcriptBuffer) Write(p []byte) (int, error) {
+	b.size += int64(len(p))
+	if b.size <= b.limit {
+		b.data = append(b.data, p...)
+	}
+	return len(p), nil
 }
 
 // listAcross orders the per-agent lists by recency, keeping ranks local to

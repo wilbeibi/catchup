@@ -825,6 +825,23 @@ func TestRunListAcrossAgents(t *testing.T) {
 	}
 }
 
+func TestTranscriptByteLimit(t *testing.T) {
+	roots := codexRoot(t)
+	for _, format := range []string{"--md", "--agent", "--json", "--html"} {
+		want := run(t, roots, "codex", format)
+		n := len(want)
+		if got := run(t, roots, "codex", format, fmt.Sprintf("--max-bytes=%d", n)); got != want {
+			t.Fatalf("%s changed at the exact byte limit", format)
+		}
+		var out bytes.Buffer
+		args := []string{"codex", format, "--max-bytes", fmt.Sprint(n - 1)}
+		err := Run(t.Context(), args, roots, nil, nil, nil, "test", "", nil, &out, io.Discard)
+		if out.Len() != 0 || err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d bytes", n)) || !strings.Contains(err.Error(), "sess-1") {
+			t.Fatalf("%s over limit: wrote %d bytes, error %v", format, out.Len(), err)
+		}
+	}
+}
+
 func TestRepeatedQuery(t *testing.T) {
 	roots := codexPairRoot(t)
 	out := run(t, roots, "codex", "-q", "parser", "--query", "auth", "-q", "AUTH")

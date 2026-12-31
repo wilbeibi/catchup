@@ -40,12 +40,11 @@ Agents: `amp`, `codex`, `claude` (cc), `agy` (Antigravity), `cline`, `copilot`, 
 
 ## Before loading a transcript
 
-Preflight session reads into this conversation; listings, metadata, and `fork` don't need it.
+Add `--max-bytes 128K` to transcript reads unless the user already approved a larger load. Listings, metadata and `fork` do not take this flag.
 
-1. Redirect the selected read to a private temp file (`mktemp`), check it succeeded, and return only the path and `wc -c` to the conversation — never `tee` the transcript in.
-2. At or below 128KiB, read the file with the host's file-read tool, or in chunks if it has none; `cat` output can be truncated. Above, report the slice and a rounded bytes ÷ 4 estimate — “Since the last compaction: roughly 35k tokens. Load this, or read only the last 20 exchanges?” — then wait, using the host's question UI if available. Offer a smaller N if already on `--last`. If the user already chose the big load, don't ask again.
-3. For a smaller slice, re-render the same session with `--id` (agent and session id from the frontmatter); `--last N` replaces `--since-compact`; `--id` takes no rank or `--dir`. When the user asked about one topic rather than the whole session, `-q "topic"` is the smallest honest slice: it keeps the exchanges holding the word, and the `excerpt:` line in the frontmatter says which. Measure again — 20 exchanges can still be large. Never silently substitute a smaller slice.
-4. Read the measured file, not a rerun of a moving “latest” selector. Remove temp files after reading or cancellation.
+1. If the read fits, use the output directly. If the host would truncate it, redirect to a private `mktemp` file and read that file in chunks. Remove it when done.
+2. If the read exceeds the limit, stdout stays empty. Use the error's byte count to estimate tokens (bytes ÷ 4) and ask whether to load that slice or a smaller one. Wait for the answer.
+3. Retry with the agent and `--id` from the error, without a rank or `--dir`. For a smaller slice keep the limit and replace `--since-compact` with `--last N`, or use `-q "topic"` for matching exchanges. For an approved large load remove the limit.
 
 ## Notes
 
