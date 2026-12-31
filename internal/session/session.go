@@ -98,6 +98,7 @@ type Target struct {
 	Rank      int
 	SessionID string
 	Query     string
+	Or        []string
 }
 
 // Roots are the resolved on-disk locations of each provider's history. An empty
@@ -263,10 +264,11 @@ type Thread struct {
 	// this one's shape depends on where the matches fell.
 	Excerpt string
 
-	// Query is the literal that produced Excerpt. Renderers use it to keep a
+	// Query and Or are the literals that produced Excerpt. Renderers use it to keep a
 	// matching failure visible in otherwise-clean human output; agent and JSON
 	// output retain every failure in the selected turns regardless.
 	Query string
+	Or    []string
 
 	// Shown is the optional kinds Visible kept. Renderers use it the way they
 	// use Query: shown tool calls keep their failures in human output too.
@@ -380,12 +382,13 @@ type Summary struct {
 // no limit.
 const DefaultListLimit = 20
 
-// ListOptions controls listing and rank resolution. Query is a literal,
-// case-insensitive match over visible text and supported native titles. Cwd filters to sessions whose
+// ListOptions controls listing and rank resolution. Query and Or match any
+// literal, case-insensitively, over visible text and supported native titles. Cwd filters to sessions whose
 // working directory matches exactly; empty means no directory filter. Limit caps
 // the number of rows; zero means DefaultListLimit applies.
 type ListOptions struct {
 	Query   string
+	Or      []string
 	Cwd     string
 	RealCwd string // Cwd with symlinks resolved, when that differs; see ResolveLinks
 	Limit   int

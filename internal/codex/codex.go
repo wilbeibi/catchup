@@ -220,7 +220,7 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 	var titleHits map[string]bool
 	if opts.Query != "" {
 		for id, title := range titles {
-			if start, _ := session.IndexFold(title, opts.Query); start >= 0 {
+			if start, _ := session.IndexFold(title, opts.Query, opts.Or...); start >= 0 {
 				if titleHits == nil {
 					titleHits = map[string]bool{}
 				}
@@ -337,12 +337,12 @@ func evalFile(fi fileInfo, opts session.ListOptions, titles map[string]string, t
 			return session.Summary{}, false
 		}
 	}
-	if opts.Query != "" && !mayDeriveMatch(opts.Query) {
+	if opts.Query != "" && !mayDeriveMatch(opts.Query) && !slices.ContainsFunc(opts.Or, mayDeriveMatch) {
 		r, closeFn, err := openRollout(fi.path, zdec)
 		if err != nil {
 			return session.Summary{}, false
 		}
-		possible := (session.ListOptions{Query: opts.Query}).MayMatchStream(r, buf)
+		possible := (session.ListOptions{Query: opts.Query, Or: opts.Or}).MayMatchStream(r, buf)
 		closeFn()
 		if !possible {
 			if len(titleHits) == 0 {

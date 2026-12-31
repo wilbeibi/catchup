@@ -116,7 +116,11 @@ func Parse(args []string) (Command, error) {
 			if v == "" {
 				return cmd, errors.New("-q needs a non-empty query")
 			}
-			cmd.Target.Query = v
+			if cmd.Target.Query == "" {
+				cmd.Target.Query = v
+			} else {
+				cmd.Target.Or = append(cmd.Target.Or, v)
+			}
 		case "--id":
 			v, err := value()
 			if err != nil {

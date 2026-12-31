@@ -13,9 +13,9 @@ func mayMatchStr(s, query, cwd string) bool {
 }
 
 func TestStreamFilterAcrossChunks(t *testing.T) {
-	opts := ListOptions{Cwd: "/work", Query: "deploy"}
+	opts := ListOptions{Cwd: "/work", Query: "absent", Or: []string{"deploying"}}
 	buf := make([]byte, 12)
-	for _, raw := range []string{"123456789/work.............DEPLOY", "123456789depLOY.........../work", "/work......" + `\u0064eploy`} {
+	for _, raw := range []string{"123456789/work.............DEPLOYING", "12345depLOYING.........../work", "/work......" + `\u0064eploying`} {
 		if !opts.MayMatchStream(strings.NewReader(raw), buf) {
 			t.Errorf("filtered out %q", raw)
 		}

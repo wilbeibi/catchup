@@ -825,6 +825,18 @@ func TestRunListAcrossAgents(t *testing.T) {
 	}
 }
 
+func TestRepeatedQuery(t *testing.T) {
+	roots := codexPairRoot(t)
+	out := run(t, roots, "codex", "-q", "parser", "--query", "auth", "-q", "AUTH")
+	if strings.Count(out, "sess-auth") != 1 || strings.Count(out, "sess-parser") != 1 {
+		t.Fatalf("want one row per session:\n%s", out)
+	}
+	out = run(t, roots, "codex/2", "-q", "parser", "-q", "auth")
+	if !strings.Contains(out, "fix the auth flow") || !strings.Contains(out, "excerpt:") {
+		t.Fatalf("second match should show the auth exchange:\n%s", out)
+	}
+}
+
 func TestSearchBreaksTiesByProviderBeforeLimit(t *testing.T) {
 	roots := codexRoot(t)
 	roots.Claude = claudeRoot(t).Claude

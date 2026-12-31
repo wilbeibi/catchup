@@ -51,7 +51,7 @@ func withoutDiagnosticEntries(t session.Thread) session.Thread {
 		diagnostic := e.Kind == session.KindStop || e.Kind == session.KindFailure && !toolsShown
 		matchingDiagnostic := diagnostic && t.Query != ""
 		if matchingDiagnostic {
-			start, _ := session.IndexFold(e.Text, t.Query)
+			start, _ := session.IndexFold(e.Text, t.Query, t.Or...)
 			matchingDiagnostic = start >= 0
 		}
 		if !diagnostic || matchingDiagnostic {

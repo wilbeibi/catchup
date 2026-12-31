@@ -50,7 +50,7 @@ func (o ListOptions) Excerpt(e Entry) *Match {
 		return nil
 	}
 	text := e.searchText()
-	start, end := indexFold(text, o.Query)
+	start, end := IndexFold(text, o.Query, o.Or...)
 	if start < 0 {
 		return nil
 	}
@@ -94,7 +94,7 @@ func (o ListOptions) firstMatch(t Thread) *Match {
 			return m
 		}
 	}
-	if t.MatchesTitle(o.Query) {
+	if t.MatchesTitle(o.Query, o.Or...) {
 		return &Match{Kind: "title", Text: t.Source.Metadata["native_title"]}
 	}
 	return nil
@@ -113,7 +113,7 @@ func (o ListOptions) MatchedEntries(t Thread) []int {
 	}
 	var hits []int
 	for i, e := range t.Entries {
-		if start, _ := indexFold(e.searchText(), o.Query); start >= 0 {
+		if start, _ := IndexFold(e.searchText(), o.Query, o.Or...); start >= 0 {
 			hits = append(hits, i)
 		}
 	}
@@ -157,14 +157,15 @@ func advance(s string, off, n int) int {
 	return off
 }
 
-// IndexFold reports where needle first occurs in s, case-blind, as a byte range,
-// or -1 when it does not. It is exported for the one caller outside this package
-// that must not merely know whether a string matches but where: a clamp that
-// cuts an oversized entry has to keep the searched-for text, and deciding that
-// with its own comparison would let it elide a passage this package called a
-// match.
-func IndexFold(s, needle string) (int, int) {
-	return indexFold(s, needle)
+// IndexFold returns the earliest match of any literal as a byte range, or -1 on a miss.
+func IndexFold(s, needle string, or ...string) (int, int) {
+	start, end := indexFold(s, needle)
+	for _, q := range or {
+		if i, j := indexFold(s, q); i >= 0 && (start < 0 || i < start) {
+			start, end = i, j
+		}
+	}
+	return start, end
 }
 
 // indexFold returns the byte range of the first case-insensitive occurrence of
@@ -203,10 +204,10 @@ func matchFoldAt(s, needle string) (int, bool) {
 }
 
 // MatchesTitle distinguishes native names from quoted conversation text.
-func (t Thread) MatchesTitle(query string) bool {
+func (t Thread) MatchesTitle(query string, or ...string) bool {
 	if query == "" {
 		return false
 	}
-	start, _ := IndexFold(t.Source.Metadata["native_title"], query)
+	start, _ := IndexFold(t.Source.Metadata["native_title"], query, or...)
 	return start >= 0
 }

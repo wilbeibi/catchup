@@ -42,18 +42,30 @@ func (o ListOptions) MayMatchCwd(raw []byte) bool {
 }
 
 func (o ListOptions) MayMatchQuery(raw []byte) bool {
-	return o.Query == "" || mayHaveText(raw, o.Query)
+	if o.Query == "" || mayHaveText(raw, o.Query) {
+		return true
+	}
+	for _, q := range o.Or {
+		if mayHaveText(raw, q) {
+			return true
+		}
+	}
+	return false
 }
 
 func (o ListOptions) SearchBuffer() []byte {
 	if o.Query == "" && o.Cwd == "" {
 		return nil
 	}
-	return make([]byte, max(256*1024, 2*o.overlap()))
+	return make([]byte, max(64*1024, 2*o.overlap()))
 }
 
 func (o ListOptions) overlap() int {
-	return max(len(o.Query)-1, len(o.Cwd), len(o.RealCwd), 5) // a JSON Unicode escape spans six bytes
+	n := max(len(o.Query)-1, len(o.Cwd), len(o.RealCwd), 5) // a JSON Unicode escape spans six bytes
+	for _, q := range o.Or {
+		n = max(n, len(q)-1)
+	}
+	return n
 }
 
 func (o ListOptions) MayMatchFile(path string, buf []byte) bool {

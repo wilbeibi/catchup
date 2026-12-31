@@ -64,14 +64,14 @@ func clampMax(e session.Entry) int {
 func clampEntries(t session.Thread, query string) session.Thread {
 	var out []session.Entry
 	for i, e := range t.Entries {
-		text, textOK := clampText(e.Text, query, clampMax(e))
+		text, textOK := clampText(e.Text, query, clampMax(e), t.Or...)
 		// A failure's input is not searched - MatchedEntries decides on its Text
 		// alone - so only a tool call's input is under the match guarantee.
 		inputQuery := ""
 		if e.Kind == session.KindToolCall {
 			inputQuery = query
 		}
-		input, inputOK := clampText(e.InputText(), inputQuery, clampPastedMaxBytes)
+		input, inputOK := clampText(e.InputText(), inputQuery, clampPastedMaxBytes, t.Or...)
 		if !textOK && !inputOK {
 			if out != nil {
 				out = append(out, e)
@@ -105,7 +105,7 @@ func clampEntries(t session.Thread, query string) session.Thread {
 // window around that occurrence is kept between two markers, so the reader who
 // asked for the word gets the word plus what surrounds it rather than the two
 // ends of a blob it is somewhere inside.
-func clampText(text, query string, maxBytes int) (string, bool) {
+func clampText(text, query string, maxBytes int, or ...string) (string, bool) {
 	if len(text) <= maxBytes {
 		return "", false
 	}
@@ -128,8 +128,9 @@ func clampText(text, query string, maxBytes int) (string, bool) {
 	// the head cut to the match's start and the tail cut to its end keeps the
 	// existing pieces independent: the separators between them can no longer
 	// be inserted through the word the reader asked to see.
+	start, end := -1, -1
 	if query != "" {
-		start, end := session.IndexFold(text, query)
+		start, end = session.IndexFold(text, query, or...)
 		if start >= 0 {
 			if start < headEnd && end > headEnd {
 				headEnd = start
@@ -147,7 +148,7 @@ func clampText(text, query string, maxBytes int) (string, bool) {
 		tail = strings.TrimLeft(tail, "\n")
 	}
 	pieces := []string{head}
-	if from, to, ok := matchWindow(text, query, headEnd, tailStart); ok {
+	if from, to, ok := matchWindow(text, start, end, headEnd, tailStart); ok {
 		pieces = append(pieces,
 			elision(text[headEnd:from]),
 			text[from:to],
@@ -170,11 +171,7 @@ func clampText(text, query string, maxBytes int) (string, bool) {
 // or ok false when there is no occurrence or it already survives in the head or
 // the tail. The span stays inside [headEnd, tailStart) - the part about to be
 // elided - and always covers the whole match, however long the query is.
-func matchWindow(text, query string, headEnd, tailStart int) (int, int, bool) {
-	if query == "" {
-		return 0, 0, false
-	}
-	start, end := session.IndexFold(text, query)
+func matchWindow(text string, start, end, headEnd, tailStart int) (int, int, bool) {
 	if start < 0 || end <= headEnd || start >= tailStart {
 		return 0, 0, false
 	}
