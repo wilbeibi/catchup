@@ -1,0 +1,19 @@
+internal/codex/codex_test.go
+  s_8883d43ab168d8::t_380c23abc0f19b 503
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b1cda6341e939db3802877dd243ec947c9216f12",
+  "prompts": {},
+  "sessions": {
+    "s_8883d43ab168d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ce64-6dde-73b3-8d54-972820b59500",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Hongyi Shen <wilbeibi@gmail.com>"
+    }
+  }
+}
