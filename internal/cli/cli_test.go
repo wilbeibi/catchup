@@ -825,6 +825,25 @@ func TestRunListAcrossAgents(t *testing.T) {
 	}
 }
 
+func TestSearchBreaksTiesByProviderBeforeLimit(t *testing.T) {
+	roots := codexRoot(t)
+	roots.Claude = claudeRoot(t).Claude
+	now := time.Now()
+	for _, path := range []string{
+		filepath.Join(roots.Codex, "sessions", "2026", "06", "26", "rollout-sess-1.jsonl"),
+		filepath.Join(roots.Claude, "projects", "proj", "sess-new.jsonl"),
+	} {
+		if err := os.Chtimes(path, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := run(t, roots, "-q", "zanzibar", "--show", "tools", "-n", "2")
+	_, after, _ := strings.Cut(out, "codex/1")
+	if !strings.Contains(after, "claude/1") || strings.Contains(out, "claude/2") {
+		t.Fatalf("expected codex/1 then claude/1 on a tie:\n%s", out)
+	}
+}
+
 // codexPairRoot writes two codex sessions sharing one working directory —
 // sess-parser is newer, so it is rank 1 — letting the fork selector tests
 // prove which session a rank, query, or id picks.

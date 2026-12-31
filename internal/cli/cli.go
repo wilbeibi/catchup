@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/wilbeibi/catchup/internal/agy"
 	"github.com/wilbeibi/catchup/internal/amp"
@@ -259,19 +260,35 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 // listAcross orders the per-agent lists by recency, keeping ranks local to
 // each agent. The first row identifies the default agent for reads and forks.
 func listAcross(ctx context.Context, roots session.Roots, opts session.ListOptions, stderr io.Writer) ([]session.Summary, error) {
-	var merged []session.Summary
+	rows := make([][]session.Summary, len(session.Providers))
 	failures := make([]error, len(session.Providers))
+	jobs := make(chan int, len(session.Providers))
+	for i := range session.Providers {
+		jobs <- i
+	}
+	close(jobs)
+	list := func() {
+		for i := range jobs {
+			prov, _ := selectProvider(session.Providers[i])
+			rows[i], failures[i] = prov.List(ctx, roots, opts)
+		}
+	}
+	var wg sync.WaitGroup
+	if opts.Query != "" {
+		wg.Go(list)
+	}
+	list()
+	wg.Wait()
+
+	var merged []session.Summary
 	for i, name := range session.Providers {
-		prov, _ := selectProvider(name) // session.Providers is the closed set selectProvider switches on
-		sums, err := prov.List(ctx, roots, opts)
-		if err != nil {
+		if err := failures[i]; err != nil {
 			// A store that cannot be read means missing rows, not a failed
 			// listing: say so and show what the other agents have.
-			failures[i] = err
 			fmt.Fprintf(stderr, "catchup: %s sessions omitted: %v\n", name, err)
 			continue
 		}
-		merged = append(merged, sums...)
+		merged = append(merged, rows[i]...)
 	}
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].UpdatedAt.After(merged[j].UpdatedAt) })
 	if limit := opts.EffectiveLimit(); len(merged) > limit {
