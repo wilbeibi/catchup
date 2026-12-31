@@ -12,6 +12,19 @@ func mayMatchStr(s, query, cwd string) bool {
 	return ListOptions{Query: query, Cwd: cwd}.MayMatch([]byte(s))
 }
 
+func TestStreamFilterAcrossChunks(t *testing.T) {
+	opts := ListOptions{Cwd: "/work", Query: "deploy"}
+	buf := make([]byte, 12)
+	for _, raw := range []string{"123456789/work.............DEPLOY", "123456789depLOY.........../work", "/work......" + `\u0064eploy`} {
+		if !opts.MayMatchStream(strings.NewReader(raw), buf) {
+			t.Errorf("filtered out %q", raw)
+		}
+	}
+	if opts.MayMatchStream(strings.NewReader("/work...unrelated"), buf) {
+		t.Error("accepted missing term")
+	}
+}
+
 func TestMayMatchQuery(t *testing.T) {
 	const file = `{"type":"message","text":"Deploying the Egress fix"}`
 	tests := []struct {

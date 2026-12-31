@@ -241,7 +241,7 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 		}()
 		var buf []byte
 		if opts.Query != "" {
-			buf = make([]byte, streamBufSize(opts.Query))
+			buf = opts.SearchBuffer()
 		}
 		for _, fi := range files {
 			if len(out) >= limit {
@@ -286,7 +286,7 @@ func listParallel(files []fileInfo, opts session.ListOptions, titles map[string]
 			if zdec != nil {
 				defer zdec.Close()
 			}
-			buf := make([]byte, streamBufSize(opts.Query))
+			buf := opts.SearchBuffer()
 			for j := range in {
 				sum, ok := evalFile(j.fi, opts, titles, titleHits, zdec, buf)
 				j.ch <- result{sum: sum, ok: ok}
@@ -329,110 +329,42 @@ func listParallel(files []fileInfo, opts session.ListOptions, titles map[string]
 }
 
 func evalFile(fi fileInfo, opts session.ListOptions, titles map[string]string, titleHits map[string]bool, zdec *zstd.Decoder, buf []byte) (session.Summary, bool) {
-	compressed := isCompressed(fi.path)
 	var meta session.Source
-	haveMeta := false
-	if opts.Cwd != "" && compressed {
-		// Decode only the first line (session_meta) so non-matching directories
-		// skip decompressing the rest of cold .jsonl.zst files.
+	if opts.Cwd != "" {
 		var err error
 		meta, err = readMeta(fi, zdec)
 		if err != nil || !opts.MatchesCwd(meta.Metadata["cwd"]) {
 			return session.Summary{}, false
 		}
-		haveMeta = true
 	}
-
-	var t session.Thread
-	if !compressed && (opts.Query != "" || opts.Cwd != "") {
-		raw, err := os.ReadFile(fi.path)
-		if err != nil || !opts.MayMatchCwd(raw) {
-			return session.Summary{}, false
-		}
-		if !opts.MayMatchQuery(raw) && !mayDeriveMatch(opts.Query) {
-			if len(titleHits) == 0 {
-				return session.Summary{}, false
-			}
-			src := parseMeta(fi, bytes.NewReader(raw))
-			if !titleHits[src.Ref.SessionID] {
-				return session.Summary{}, false
-			}
-		}
-		t = parseThread(fi, bytes.NewReader(raw))
-	} else {
-		if compressed && opts.Query != "" && !mayDeriveMatch(opts.Query) {
-			if !streamMayMatchQuery(fi.path, opts, zdec, buf) {
-				if len(titleHits) == 0 {
-					return session.Summary{}, false
-				}
-				if !haveMeta {
-					var err error
-					meta, err = readMeta(fi, zdec)
-					if err != nil {
-						return session.Summary{}, false
-					}
-				}
-				if !titleHits[meta.Ref.SessionID] {
-					return session.Summary{}, false
-				}
-			}
-		}
-		var err error
-		t, err = readThread(fi, zdec)
+	if opts.Query != "" && !mayDeriveMatch(opts.Query) {
+		r, closeFn, err := openRollout(fi.path, zdec)
 		if err != nil {
 			return session.Summary{}, false
 		}
+		possible := (session.ListOptions{Query: opts.Query}).MayMatchStream(r, buf)
+		closeFn()
+		if !possible {
+			if len(titleHits) == 0 {
+				return session.Summary{}, false
+			}
+			if opts.Cwd == "" {
+				meta, err = readMeta(fi, zdec)
+			}
+			if err != nil || !titleHits[meta.Ref.SessionID] {
+				return session.Summary{}, false
+			}
+		}
 	}
-
+	t, err := readThread(fi, zdec)
+	if err != nil {
+		return session.Summary{}, false
+	}
 	if t.Source.Metadata["relationship"] == "internal" {
 		return session.Summary{}, false
 	}
 	enrich(&t.Source, titles)
 	return opts.Summarize(t)
-}
-
-func streamBufSize(query string) int {
-	overlap := max(len(query)-1, 5)
-	return max(64*1024, 2*overlap)
-}
-
-// streamMayMatchQuery scans a .jsonl.zst stream in fixed-size overlapping
-// chunks and returns true on the first chunk that may match opts.Query, keeping
-// memory bounded and stopping early on a hit. Overlap covers both the query
-// length and 6-byte \uXXXX JSON escapes straddling a chunk boundary.
-func streamMayMatchQuery(path string, opts session.ListOptions, zdec *zstd.Decoder, buf []byte) bool {
-	r, closeFn, err := openRollout(path, zdec)
-	if err != nil {
-		return false
-	}
-	defer closeFn()
-
-	overlap := max(len(opts.Query)-1, 5)
-	if len(buf) < overlap+1 {
-		buf = make([]byte, streamBufSize(opts.Query))
-	}
-	carry := 0
-	for {
-		n, rerr := r.Read(buf[carry:])
-		if n > 0 {
-			window := buf[:carry+n]
-			if opts.MayMatchQuery(window) {
-				return true
-			}
-			if len(window) > overlap {
-				copy(buf, window[len(window)-overlap:])
-				carry = overlap
-			} else {
-				carry = len(window)
-			}
-		}
-		if rerr == io.EOF {
-			return false
-		}
-		if rerr != nil {
-			return true // corrupt stream: defer to streaming readThread for prefix recovery
-		}
-	}
 }
 
 // --- parsing ----------------------------------------------------------------

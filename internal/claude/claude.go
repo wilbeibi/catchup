@@ -141,15 +141,13 @@ func listSessions(root string, opts session.ListOptions) ([]session.Summary, err
 	}
 	limit := opts.EffectiveLimit()
 	out := make([]session.Summary, 0, limit)
+	buf := opts.SearchBuffer()
 	for _, fi := range files {
 		if len(out) >= limit {
 			break
 		}
-		if opts.Query != "" || opts.Cwd != "" {
-			raw, err := os.ReadFile(fi.path)
-			if err != nil || !opts.MayMatch(raw) {
-				continue
-			}
+		if !opts.MayMatchFile(fi.path, buf) {
+			continue
 		}
 		t, err := readThread(fi)
 		if err != nil {
