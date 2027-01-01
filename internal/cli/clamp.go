@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -64,14 +65,14 @@ func clampMax(e session.Entry) int {
 func clampEntries(t session.Thread, query string) session.Thread {
 	var out []session.Entry
 	for i, e := range t.Entries {
-		text, textOK := clampText(e.Text, query, clampMax(e))
+		text, textOK := clampText(e.Text, query, clampMax(e), t.Or...)
 		// A failure's input is not searched - MatchedEntries decides on its Text
 		// alone - so only a tool call's input is under the match guarantee.
 		inputQuery := ""
 		if e.Kind == session.KindToolCall {
 			inputQuery = query
 		}
-		input, inputOK := clampText(e.InputText(), inputQuery, clampPastedMaxBytes)
+		input, inputOK := clampText(e.InputText(), inputQuery, clampPastedMaxBytes, t.Or...)
 		if !textOK && !inputOK {
 			if out != nil {
 				out = append(out, e)
@@ -101,11 +102,11 @@ func clampEntries(t session.Thread, query string) session.Thread {
 // within maxBytes. Cuts land on line boundaries when the window has any, and
 // never split a UTF-8 rune.
 //
-// When query is set and its first occurrence falls in the part being elided, a
-// window around that occurrence is kept between two markers, so the reader who
-// asked for the word gets the word plus what surrounds it rather than the two
-// ends of a blob it is somewhere inside.
-func clampText(text, query string, maxBytes int) (string, bool) {
+// When query is set, the first occurrence of each term that falls in the part
+// being elided keeps a window around it between markers, so the reader who asked
+// for the word gets the word plus what surrounds it rather than the two ends of a
+// blob it is somewhere inside.
+func clampText(text, query string, maxBytes int, or ...string) (string, bool) {
 	if len(text) <= maxBytes {
 		return "", false
 	}
@@ -127,16 +128,29 @@ func clampText(text, query string, maxBytes int) (string, bool) {
 	// A match that straddles a cut must live wholly on one side of it. Moving
 	// the head cut to the match's start and the tail cut to its end keeps the
 	// existing pieces independent: the separators between them can no longer
-	// be inserted through the word the reader asked to see.
+	// be inserted through the word the reader asked to see. Overlapping matches
+	// merge first, so moving a cut off one cannot land it inside another.
+	var matches []span
 	if query != "" {
-		start, end := session.IndexFold(text, query)
-		if start >= 0 {
-			if start < headEnd && end > headEnd {
-				headEnd = start
+		for _, q := range append([]string{query}, or...) {
+			if start, end := session.IndexFold(text, q); start >= 0 {
+				matches = append(matches, span{start, end})
 			}
-			if start < tailStart && end > tailStart {
-				tailStart = end
-			}
+		}
+	}
+	matches = mergeSpans(matches)
+	for _, m := range matches {
+		if m.start < headEnd && m.end > headEnd {
+			headEnd = m.start
+		}
+		if m.start < tailStart && m.end > tailStart {
+			tailStart = m.end
+		}
+	}
+	var windows []span
+	for _, m := range matches {
+		if w, ok := matchWindow(text, m, headEnd, tailStart); ok {
+			windows = append(windows, w)
 		}
 	}
 
@@ -147,15 +161,12 @@ func clampText(text, query string, maxBytes int) (string, bool) {
 		tail = strings.TrimLeft(tail, "\n")
 	}
 	pieces := []string{head}
-	if from, to, ok := matchWindow(text, query, headEnd, tailStart); ok {
-		pieces = append(pieces,
-			elision(text[headEnd:from]),
-			text[from:to],
-			elision(text[to:tailStart]))
-	} else {
-		pieces = append(pieces, elision(text[headEnd:tailStart]))
+	cut := headEnd
+	for _, w := range mergeSpans(windows) {
+		pieces = append(pieces, elision(text[cut:w.start]), text[w.start:w.end])
+		cut = w.end
 	}
-	pieces = append(pieces, tail)
+	pieces = append(pieces, elision(text[cut:tailStart]), tail)
 
 	kept := pieces[:0]
 	for _, p := range pieces {
@@ -166,24 +177,37 @@ func clampText(text, query string, maxBytes int) (string, bool) {
 	return strings.Join(kept, "\n\n"), true
 }
 
-// matchWindow returns the span of text to keep around query's first occurrence,
-// or ok false when there is no occurrence or it already survives in the head or
-// the tail. The span stays inside [headEnd, tailStart) - the part about to be
-// elided - and always covers the whole match, however long the query is.
-func matchWindow(text, query string, headEnd, tailStart int) (int, int, bool) {
-	if query == "" {
-		return 0, 0, false
+// span is a half-open byte range of the text being clamped.
+type span struct{ start, end int }
+
+// mergeSpans sorts spans and joins the ones that touch or overlap.
+func mergeSpans(spans []span) []span {
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	merged := spans[:0]
+	for _, s := range spans {
+		if n := len(merged); n > 0 && s.start <= merged[n-1].end {
+			merged[n-1].end = max(merged[n-1].end, s.end)
+		} else {
+			merged = append(merged, s)
+		}
 	}
-	start, end := session.IndexFold(text, query)
-	if start < 0 || end <= headEnd || start >= tailStart {
-		return 0, 0, false
+	return merged
+}
+
+// matchWindow returns the span of text to keep around match, or ok false when it
+// already survives in the head or the tail. The span stays inside
+// [headEnd, tailStart) - the part about to be elided - and always covers the
+// whole match, however long the query is.
+func matchWindow(text string, match span, headEnd, tailStart int) (span, bool) {
+	if match.end <= headEnd || match.start >= tailStart {
+		return span{}, false
 	}
-	from := runeStart(text, max(start-clampMatchLead, headEnd))
+	from := runeStart(text, max(match.start-clampMatchLead, headEnd))
 	to := min(from+clampMatchBytes, tailStart)
 	if to < len(text) {
 		to = runeStart(text, to)
 	}
-	return from, max(to, min(end, tailStart)), true
+	return span{from, max(to, min(match.end, tailStart))}, true
 }
 
 // elision is the marker standing in for a removed span, empty when nothing was

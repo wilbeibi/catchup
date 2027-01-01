@@ -11,9 +11,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/wilbeibi/catchup/internal/agy"
 	"github.com/wilbeibi/catchup/internal/amp"
@@ -46,6 +48,7 @@ which session, how much of it, and as what.
 RECAP — how much of the session (default: all of it)
   --since-compact     what the agent resumed with after compacting
   --last <N>          just the last N exchanges
+  --max-bytes <N>     refuse a larger transcript without printing it (1K = 1024 bytes)
   --full              oversized messages whole, not clamped
   --show tools        the agent's tool calls (agy, claude, codex, cursor, grok,
                       pi-agent) and failures too; -q then searches the calls
@@ -54,7 +57,8 @@ RECAP — how much of the session (default: all of it)
 FIND — which session (default: newest here)
   --list              list recent sessions here, across every agent
   -q, --query <text>  search for a word or an exact phrase (implies --list);
-                      with --id or a rank, read the exchanges holding it
+                      repeat -q to match any term. With --id or a rank,
+                      read the matching exchanges
   <agent>/<rank>      the Nth newest, e.g. codex/3; with -q, the Nth match
   --id <id>           an exact session id
   --all-dirs          search sessions across all directories
@@ -179,7 +183,7 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 	}
 
 	if cmd.List {
-		opts := session.ListOptions{Query: cmd.Target.Query, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: cmd.Limit, Show: cmd.Show}
+		opts := session.ListOptions{Query: cmd.Target.Query, Or: cmd.Target.Or, Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Limit: cmd.Limit, Show: cmd.Show}
 		var summaries []session.Summary
 		if cmd.Target.Provider == "" {
 			summaries, err = listAcross(ctx, roots, opts, stderr)
@@ -237,12 +241,12 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 	// the word.
 	query := cmd.Target.Query
 	if query != "" {
-		hits := session.ListOptions{Query: query}.MatchedEntries(thread)
-		if len(hits) == 0 && !thread.MatchesTitle(query) {
-			return fmt.Errorf("no %q in %s %s; drop -q to read the session whole",
-				query, src.Ref.Provider, src.Ref.SessionID)
+		hits := session.ListOptions{Query: query, Or: cmd.Target.Or}.MatchedEntries(thread)
+		if len(hits) == 0 && !thread.MatchesTitle(query, cmd.Target.Or...) {
+			return fmt.Errorf("no %s in %s %s; drop -q to read the session whole",
+				quotedQueries(query, cmd.Target.Or, " or "), src.Ref.Provider, src.Ref.SessionID)
 		}
-		thread = turnsAround(thread, hits, aroundContext, query)
+		thread = turnsAround(thread, hits, aroundContext, query, cmd.Target.Or...)
 	}
 	if cmd.SinceCompact {
 		thread = sinceCompact(thread)
@@ -253,25 +257,65 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 	if !cmd.Full && cmd.Format != session.FormatJSON {
 		thread = clampEntries(thread, query)
 	}
-	return render.Thread(stdout, thread, cmd.Format)
+	if cmd.MaxBytes == 0 {
+		return render.Thread(stdout, thread, cmd.Format)
+	}
+	out := transcriptBuffer{limit: cmd.MaxBytes}
+	if err := render.Thread(&out, thread, cmd.Format); err != nil {
+		return err
+	}
+	if out.size > out.limit {
+		return fmt.Errorf("%s --id %s rendered %d bytes (limit %d); try a smaller --last N or a narrower -q query", src.Ref.Provider, src.Ref.SessionID, out.size, out.limit)
+	}
+	_, err = stdout.Write(out.data)
+	return err
+}
+
+type transcriptBuffer struct {
+	data        []byte
+	size, limit int64
+}
+
+func (b *transcriptBuffer) Write(p []byte) (int, error) {
+	b.size += int64(len(p))
+	if b.size <= b.limit {
+		b.data = append(b.data, p...)
+	}
+	return len(p), nil
 }
 
 // listAcross orders the per-agent lists by recency, keeping ranks local to
 // each agent. The first row identifies the default agent for reads and forks.
 func listAcross(ctx context.Context, roots session.Roots, opts session.ListOptions, stderr io.Writer) ([]session.Summary, error) {
-	var merged []session.Summary
+	rows := make([][]session.Summary, len(session.Providers))
 	failures := make([]error, len(session.Providers))
+	jobs := make(chan int, len(session.Providers))
+	for i := range session.Providers {
+		jobs <- i
+	}
+	close(jobs)
+	list := func() {
+		for i := range jobs {
+			prov, _ := selectProvider(session.Providers[i])
+			rows[i], failures[i] = prov.List(ctx, roots, opts)
+		}
+	}
+	var wg sync.WaitGroup
+	if opts.Query != "" {
+		wg.Go(list)
+	}
+	list()
+	wg.Wait()
+
+	var merged []session.Summary
 	for i, name := range session.Providers {
-		prov, _ := selectProvider(name) // session.Providers is the closed set selectProvider switches on
-		sums, err := prov.List(ctx, roots, opts)
-		if err != nil {
+		if err := failures[i]; err != nil {
 			// A store that cannot be read means missing rows, not a failed
 			// listing: say so and show what the other agents have.
-			failures[i] = err
 			fmt.Fprintf(stderr, "catchup: %s sessions omitted: %v\n", name, err)
 			continue
 		}
-		merged = append(merged, sums...)
+		merged = append(merged, rows[i]...)
 	}
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].UpdatedAt.After(merged[j].UpdatedAt) })
 	if limit := opts.EffectiveLimit(); len(merged) > limit {
@@ -299,6 +343,14 @@ func listAcross(ctx context.Context, roots session.Roots, opts session.ListOptio
 	return nil, errors.New(b.String())
 }
 
+func quotedQueries(query string, or []string, sep string) string {
+	terms := []string{strconv.Quote(query)}
+	for _, q := range or {
+		terms = append(terms, strconv.Quote(q))
+	}
+	return strings.Join(terms, sep)
+}
+
 // hintWiderSearch says how a query that found nothing was narrowed. An empty
 // listing otherwise reads as "that session does not exist", when it is often
 // under another agent or directory.
@@ -312,9 +364,10 @@ func hintWiderSearch(w io.Writer, cmd Command, cwd string) {
 		if cwd != "" {
 			scope += " in " + cwd
 		}
-		fmt.Fprintf(w, "catchup: searched only %s; to search everything: catchup --all-dirs -q %q\n", scope, query)
+		fmt.Fprintf(w, "catchup: searched only %s; to search everything: catchup --all-dirs -q %s\n", scope, quotedQueries(query, cmd.Target.Or, " -q "))
 	}
-	if len(strings.Fields(query)) > 1 {
+	isPhrase := func(q string) bool { return len(strings.Fields(q)) > 1 }
+	if isPhrase(query) || slices.ContainsFunc(cmd.Target.Or, isPhrase) {
 		fmt.Fprintln(w, "catchup: -q matches the words together, as one phrase; try a single word")
 	}
 }
@@ -472,7 +525,7 @@ func absenceHint(ctx context.Context, prov session.Provider, roots session.Roots
 func locate(ctx context.Context, roots session.Roots, cmd Command, cwd string, current map[string]string) (session.Source, error) {
 	t := cmd.Target
 	rank := max(1, t.Rank)
-	opts := session.ListOptions{Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Query: t.Query, Limit: rank, Show: cmd.Show}
+	opts := session.ListOptions{Cwd: cwd, RealCwd: session.ResolveLinks(cwd), Query: t.Query, Or: t.Or, Limit: rank, Show: cmd.Show}
 	var rows []session.Summary
 	if t.Provider == "" {
 		var err error
@@ -546,7 +599,7 @@ const aroundContext = 1
 // It sets Thread.Excerpt so the rendered head says the result is a slice: the
 // timeline renumbers from 1, and a reader handed six entries has no other way
 // to tell them from a six-entry session.
-func turnsAround(t session.Thread, hits []int, context int, query string) session.Thread {
+func turnsAround(t session.Thread, hits []int, context int, query string, or ...string) session.Thread {
 	starts := turnStarts(t.Entries)
 	if len(starts) == 0 || len(hits) == 0 {
 		return t
@@ -580,8 +633,8 @@ func turnsAround(t session.Thread, hits []int, context int, query string) sessio
 		ranges = append(ranges, entryRange(from+1, to))
 	}
 	t.Entries = kept
-	t.Query = query
-	t.Excerpt = fmt.Sprintf("%q matched %s; source %s %s of %d", query, plural(len(hits), "entry", "entries"),
+	t.Query, t.Or = query, or
+	t.Excerpt = fmt.Sprintf("%s matched %s; source %s %s of %d", quotedQueries(query, or, " or "), plural(len(hits), "entry", "entries"),
 		nounFor(len(kept), "entry", "entries"), strings.Join(ranges, ", "), total)
 	return t
 }

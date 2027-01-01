@@ -446,9 +446,11 @@ func TestSummariesDBMetadataSubagentsAndSlashCommands(t *testing.T) {
 	}
 
 	// Native title is searchable even when absent from the transcript body.
-	byTitle, err := p.List(ctx, roots, session.ListOptions{Query: "Matrix Avatar"})
-	if err != nil || len(byTitle) != 1 || byTitle[0].Match == nil || byTitle[0].Match.Kind != "title" {
-		t.Fatalf("title query = %+v, err=%v", byTitle, err)
+	for _, opts := range []session.ListOptions{{Query: "Matrix Avatar"}, {Query: "absent", Or: []string{"Matrix Avatar"}}} {
+		byTitle, err := p.List(ctx, roots, opts)
+		if err != nil || len(byTitle) != 1 || byTitle[0].Match == nil || byTitle[0].Match.Kind != "title" {
+			t.Fatalf("title query %+v = %+v, err=%v", opts, byTitle, err)
+		}
 	}
 
 	// Explicit Resolve(id) still reads the subagent with its hierarchy metadata.

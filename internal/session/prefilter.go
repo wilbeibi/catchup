@@ -2,6 +2,8 @@ package session
 
 import (
 	"bytes"
+	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -40,7 +42,77 @@ func (o ListOptions) MayMatchCwd(raw []byte) bool {
 }
 
 func (o ListOptions) MayMatchQuery(raw []byte) bool {
-	return o.Query == "" || mayHaveText(raw, o.Query)
+	if o.Query == "" || mayHaveText(raw, o.Query) {
+		return true
+	}
+	for _, q := range o.Or {
+		if mayHaveText(raw, q) {
+			return true
+		}
+	}
+	return false
+}
+
+func (o ListOptions) SearchBuffer() []byte {
+	if o.Query == "" && o.Cwd == "" {
+		return nil
+	}
+	return make([]byte, max(64*1024, 2*o.overlap()))
+}
+
+func (o ListOptions) overlap() int {
+	n := max(len(o.Query)-1, len(o.Cwd), len(o.RealCwd), 5) // a JSON Unicode escape spans six bytes
+	for _, q := range o.Or {
+		n = max(n, len(q)-1)
+	}
+	return n
+}
+
+func (o ListOptions) MayMatchFile(path string, buf []byte) bool {
+	if o.Query == "" && o.Cwd == "" {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return o.MayMatchStream(f, buf)
+}
+
+func (o ListOptions) MayMatchStream(r io.Reader, buf []byte) bool {
+	cwd, query := o.Cwd == "", o.Query == ""
+	if cwd && query {
+		return true
+	}
+	overlap := o.overlap()
+	if len(buf) <= overlap {
+		buf = o.SearchBuffer()
+	}
+	carry := 0
+	for {
+		n, rerr := r.Read(buf[carry:])
+		if n > 0 {
+			window := buf[:carry+n]
+			cwd = cwd || o.MayMatchCwd(window)
+			query = query || o.MayMatchQuery(window)
+			if cwd && query {
+				return true
+			}
+			if len(window) > overlap {
+				copy(buf, window[len(window)-overlap:])
+				carry = overlap
+			} else {
+				carry = len(window)
+			}
+		}
+		if rerr == io.EOF {
+			return false
+		}
+		if rerr != nil {
+			return true // corrupt stream: defer to streaming readThread for prefix recovery
+		}
+	}
 }
 
 // MatchesCwd reports whether a session recorded in dir satisfies the directory

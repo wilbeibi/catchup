@@ -825,6 +825,54 @@ func TestRunListAcrossAgents(t *testing.T) {
 	}
 }
 
+func TestTranscriptByteLimit(t *testing.T) {
+	roots := codexRoot(t)
+	for _, format := range []string{"--md", "--agent", "--json", "--html"} {
+		want := run(t, roots, "codex", format)
+		n := len(want)
+		if got := run(t, roots, "codex", format, fmt.Sprintf("--max-bytes=%d", n)); got != want {
+			t.Fatalf("%s changed at the exact byte limit", format)
+		}
+		var out bytes.Buffer
+		args := []string{"codex", format, "--max-bytes", fmt.Sprint(n - 1)}
+		err := Run(t.Context(), args, roots, nil, nil, nil, "test", "", nil, &out, io.Discard)
+		if out.Len() != 0 || err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d bytes", n)) || !strings.Contains(err.Error(), "sess-1") {
+			t.Fatalf("%s over limit: wrote %d bytes, error %v", format, out.Len(), err)
+		}
+	}
+}
+
+func TestRepeatedQuery(t *testing.T) {
+	roots := codexPairRoot(t)
+	out := run(t, roots, "codex", "-q", "parser", "--query", "auth", "-q", "AUTH")
+	if strings.Count(out, "sess-auth") != 1 || strings.Count(out, "sess-parser") != 1 {
+		t.Fatalf("want one row per session:\n%s", out)
+	}
+	out = run(t, roots, "codex/2", "-q", "parser", "-q", "auth")
+	if !strings.Contains(out, "fix the auth flow") || !strings.Contains(out, "excerpt:") {
+		t.Fatalf("second match should show the auth exchange:\n%s", out)
+	}
+}
+
+func TestSearchBreaksTiesByProviderBeforeLimit(t *testing.T) {
+	roots := codexRoot(t)
+	roots.Claude = claudeRoot(t).Claude
+	now := time.Now()
+	for _, path := range []string{
+		filepath.Join(roots.Codex, "sessions", "2026", "06", "26", "rollout-sess-1.jsonl"),
+		filepath.Join(roots.Claude, "projects", "proj", "sess-new.jsonl"),
+	} {
+		if err := os.Chtimes(path, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := run(t, roots, "-q", "zanzibar", "--show", "tools", "-n", "2")
+	_, after, _ := strings.Cut(out, "codex/1")
+	if !strings.Contains(after, "claude/1") || strings.Contains(out, "claude/2") {
+		t.Fatalf("expected codex/1 then claude/1 on a tie:\n%s", out)
+	}
+}
+
 // codexPairRoot writes two codex sessions sharing one working directory —
 // sess-parser is newer, so it is rank 1 — letting the fork selector tests
 // prove which session a rank, query, or id picks.

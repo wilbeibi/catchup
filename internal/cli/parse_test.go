@@ -14,6 +14,11 @@ func TestParse(t *testing.T) {
 		want Command
 	}{
 		{
+			name: "transcript limit in KiB",
+			args: []string{"--max-bytes", "128K"},
+			want: Command{Format: session.FormatMarkdown, Limit: DefaultLimit, MaxBytes: 131072},
+		},
+		{
 			name: "provider only renders latest as markdown",
 			args: []string{"codex"},
 			want: Command{Target: session.Target{Provider: "codex"}, Format: session.FormatMarkdown, Limit: DefaultLimit},
@@ -218,6 +223,11 @@ func TestParse(t *testing.T) {
 
 func TestParseRejects(t *testing.T) {
 	bad := [][]string{
+		{"--max-bytes", "0"},
+		{"--max-bytes", "9007199254740992K"},
+		{"-q", "term", "--max-bytes", "1K"},
+		{"-i", "--max-bytes", "1K"},
+		{"fork", "claude", "--max-bytes", "1K"},
 		{"fork", "codex", "--id", ""},
 		{"fork", "codex/1", "-q", ""},
 		{"fork", "-q", "auth"},

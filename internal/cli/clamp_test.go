@@ -276,3 +276,25 @@ func TestClampKeepsTheMatch(t *testing.T) {
 		t.Errorf("want a marker on each side of the kept window:\n%s", got)
 	}
 }
+
+// Each term of a repeated -q keeps its first match, whichever was typed first.
+func TestClampKeepsEveryTerm(t *testing.T) {
+	noise := strings.Repeat("noise\n", 800)
+	tests := []struct{ name, text string }{
+		{"head and middle", "ALPHA\n" + noise + "BRAVO\n" + noise},
+		{"both in the middle", noise + "ALPHA\n" + noise + "BRAVO\n" + noise},
+		{"second across the end of the first's window", strings.Repeat("x", 5000) + "ALPHA" +
+			strings.Repeat("x", clampMatchBytes-clampMatchLead-len("ALPHA")-2) + "BRAVO" + strings.Repeat("x", 5000)},
+	}
+	for _, tt := range tests {
+		for _, terms := range [][2]string{{"alpha", "bravo"}, {"bravo", "alpha"}} {
+			thread := session.Thread{Or: terms[1:], Entries: []session.Entry{
+				{Kind: session.KindMessage, Role: session.RoleUser, Text: tt.text},
+			}}
+			got := clampEntries(thread, terms[0]).Entries[0].Text
+			if !strings.Contains(got, "elided") || !strings.Contains(got, "ALPHA") || !strings.Contains(got, "BRAVO") {
+				t.Errorf("%s, -q %s -q %s: want a clamped text with both terms, got:\n%s", tt.name, terms[0], terms[1], got)
+			}
+		}
+	}
+}

@@ -197,6 +197,7 @@ func TestSearchMissNamesItsScope(t *testing.T) {
 		{[]string{"-q", "zebra"}, []string{wider("sessions in "+cwd, `"zebra"`)}},
 		{[]string{"codex", "--all-dirs", "-q", "zebra crossing"}, []string{wider("codex sessions", `"zebra crossing"`), phrase}},
 		{[]string{"--all-dirs", "-q", "zebra crossing"}, []string{phrase}},
+		{[]string{"--all-dirs", "-q", "zebra", "-q", "zebra crossing"}, []string{phrase}},
 		{[]string{"--all-dirs", "-q", "zebra"}, nil},
 		{[]string{"codex", "-q", "parser"}, nil}, // found
 	} {

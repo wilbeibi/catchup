@@ -500,8 +500,10 @@ func TestCompressedRollouts(t *testing.T) {
 		{"query", session.ListOptions{Query: "hello codex"}, "sess-1"},
 		{"cwd+query", session.ListOptions{Cwd: "/home/u/src/proj", Query: "hi human"}, "sess-1"},
 		{"synthesized", session.ListOptions{Query: "exit status 1"}, "sess-1"},
+		{"synthesized alternative", session.ListOptions{Query: "absent", Or: []string{"exit status 1"}}, "sess-1"},
 		{"chunk-boundary", session.ListOptions{Query: "BOUNDARY_NEEDLE"}, "sess-big"},
 		{"native-title", session.ListOptions{Query: "Renamed Cold"}, "sess-other"},
+		{"native-title alternative", session.ListOptions{Query: "absent", Or: []string{"Renamed Cold"}}, "sess-other"},
 	}
 	for _, tc := range cases {
 		got, err := p.List(ctx, roots, tc.opts)

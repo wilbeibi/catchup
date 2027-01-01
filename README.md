@@ -87,8 +87,10 @@ catchup --agent --since-compact          # this session's context after a compac
 catchup <agent> --agent --last 4         # read last 4 exchanges
 catchup <agent>/3 --agent                # read 3rd newest session
 catchup <agent> --id <id> --agent        # read exact session
+catchup <agent> --max-bytes 128K         # fail with empty stdout above 128 KiB
 catchup <agent> --list                   # list recent sessions
 catchup <agent> -q "auth"                # search sessions
+catchup <agent> -q "auth" -q "sign in"   # either phrase, one row per session
 catchup <agent>/3 -q "auth"              # 3rd match, only its auth exchanges
 
 catchup <agent> --json                   # render JSON; also --html

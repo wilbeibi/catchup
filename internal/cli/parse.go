@@ -29,6 +29,7 @@ type Command struct {
 	Format       session.Format
 	MetaOnly     bool // -i: render metadata/frontmatter only
 	Full         bool // --full: render oversized entries whole instead of clamped
+	MaxBytes     int64
 	LastN        int  // --last N: keep only the last N exchanges/turns (0 = all)
 	SinceCompact bool // --since-compact: keep what the agent resumed with after its last compaction
 	List         bool // --list: print the ranked listing and exit
@@ -116,7 +117,11 @@ func Parse(args []string) (Command, error) {
 			if v == "" {
 				return cmd, errors.New("-q needs a non-empty query")
 			}
-			cmd.Target.Query = v
+			if cmd.Target.Query == "" {
+				cmd.Target.Query = v
+			} else {
+				cmd.Target.Or = append(cmd.Target.Or, v)
+			}
 		case "--id":
 			v, err := value()
 			if err != nil {
@@ -160,6 +165,21 @@ func Parse(args []string) (Command, error) {
 				return cmd, fmt.Errorf("-n needs a positive integer, got %q", v)
 			}
 			cmd.Limit, limitSet = n, true
+		case "--max-bytes":
+			v, err := value()
+			if err != nil {
+				return cmd, err
+			}
+			digits, kib := strings.CutSuffix(v, "K")
+			shift := 0
+			if kib {
+				shift = 10
+			}
+			n, err := strconv.ParseUint(digits, 10, 63-shift)
+			if err != nil || n == 0 {
+				return cmd, fmt.Errorf("--max-bytes needs a positive byte count such as 4096 or 128K, got %q", v)
+			}
+			cmd.MaxBytes = int64(n << shift)
 		case "--last":
 			v, err := value()
 			if err != nil {
@@ -231,6 +251,9 @@ func Parse(args []string) (Command, error) {
 	// guess when they mean --last.
 	if limitSet && !cmd.List {
 		return cmd, errors.New("-n only applies to listings; did you mean --last?")
+	}
+	if cmd.MaxBytes > 0 && (cmd.List || cmd.MetaOnly || cmd.Action != "") {
+		return cmd, errors.New("--max-bytes only applies to transcript reads")
 	}
 	return cmd, nil
 }

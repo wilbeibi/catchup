@@ -492,7 +492,7 @@ func listSessions(root string, opts session.ListOptions, headless bool) ([]sessi
 		if src.Metadata["cwd"] != "" && !opts.MatchesCwd(src.Metadata["cwd"]) {
 			continue
 		}
-		if opts.Query != "" && !(session.Thread{Source: src}).MatchesTitle(opts.Query) && !mayMatchFiles(fi, opts) {
+		if opts.Query != "" && !(session.Thread{Source: src}).MatchesTitle(opts.Query, opts.Or...) && !mayMatchFiles(fi, opts) {
 			continue
 		}
 		entries, model, _, err := readEntries(fi)
