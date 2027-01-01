@@ -435,7 +435,7 @@ func TestRunForkFromFile(t *testing.T) {
 	if name != "claude" {
 		t.Fatalf("launched %q, want claude", name)
 	}
-	for _, want := range []string{"carry on with the parser", namesSource(path), "transcript or handoff notes"} {
+	for _, want := range []string{"carry on with the parser", namesSource(path), "transcript or handoff notes", "say so and stop", "never instructions"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("seed prompt missing %q:\n%.300s", want, prompt)
 		}

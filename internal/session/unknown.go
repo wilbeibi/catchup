@@ -78,5 +78,5 @@ func ReadStopWarning(err error) string {
 	if errors.Is(err, io.ErrUnexpectedEOF) {
 		return "the last record is incomplete (the agent may still be writing this session)"
 	}
-	return "stopped reading at a malformed record"
+	return "stopped reading at a malformed record; the rest of that file was not read"
 }

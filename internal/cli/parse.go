@@ -200,7 +200,7 @@ func Parse(args []string) (Command, error) {
 			for _, s := range strings.Split(v, ",") {
 				kind, ok := showKinds[s]
 				if !ok {
-					return cmd, fmt.Errorf("--show takes tools, got %q", s)
+					return cmd, fmt.Errorf(`--show takes only "tools", got %q`, s)
 				}
 				cmd.Show = append(cmd.Show, kind)
 			}
@@ -227,6 +227,12 @@ func Parse(args []string) (Command, error) {
 			if haveTgt {
 				if looksLikeSessionID(tok) {
 					return cmd, fmt.Errorf("unexpected extra argument %q; to select by session id use --id %s", tok, tok)
+				}
+				// A guessed subcommand (catchup search foo) lands here too, and
+				// then the first word is the mistake.
+				agent, _, _ := strings.Cut(target, "/")
+				if _, err := selectProvider(agent); err != nil && agent != "" {
+					return cmd, err
 				}
 				return cmd, fmt.Errorf("unexpected extra argument %q (only one agent target is allowed)", tok)
 			}
@@ -448,7 +454,7 @@ func normalize(cmd *Command) error {
 	}
 	switch {
 	case t.SessionID != "" && t.Provider == "":
-		return errors.New("--id needs an agent name; id formats are per-agent")
+		return fmt.Errorf("--id needs an agent name: catchup <agent> --id %s", t.SessionID)
 	case t.SessionID != "" && t.Rank > 0:
 		return errors.New("--id cannot be combined with a /rank selector")
 	case t.SessionID != "" && cmd.List:

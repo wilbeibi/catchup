@@ -44,6 +44,7 @@ grok, grokbot, opencode, pi-agent, zcode
 Omit the agent to use whichever has the newest session here. Bare ` + "`catchup`" + `
 prints that session in full, as Markdown. The flags refine three things:
 which session, how much of it, and as what.
+If you are an AI agent, read ` + "`catchup --skill`" + ` first: it is the manual for you.
 
 RECAP — how much of the session (default: all of it)
   --since-compact     what the agent resumed with after compacting
@@ -65,7 +66,7 @@ FIND — which session (default: newest here)
   --dir <path>        sessions from another directory, not the cwd
   -n, --limit <N>     cap the listing (default 20)
 
-HAND OFF — continue the work
+HAND OFF — continue the work (opens the agent, so run it in a terminal)
   fork [agent]        native resume, full state
                       select a search hit by --id, or give a rank with -q
   --into <agent>      seed a different agent with the transcript; the same
@@ -83,7 +84,6 @@ OUTPUT — as what (default: Markdown)
 
 Meta: --version (print version; names a newer release when your terminal
       is watching — CATCHUP_NO_UPDATE_CHECK=1 turns that off) · -h, --help
-      --skill (print the manual written for agents)
 
 Examples:
   catchup claude --since-compact       recover a Claude session after compaction
@@ -175,6 +175,11 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 		cwd, current = "", nil
 	}
 
+	if cmd.Into != "" {
+		if _, err := selectProvider(cmd.Into); err != nil {
+			return err
+		}
+	}
 	if cmd.From != "" {
 		return forkFrom(ctx, cmd, launchDir, stdin, stdout, stderr)
 	}
@@ -244,7 +249,7 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 		hits := session.ListOptions{Query: query, Or: cmd.Target.Or}.MatchedEntries(thread)
 		if len(hits) == 0 && !thread.MatchesTitle(query, cmd.Target.Or...) {
 			return fmt.Errorf("no %s in %s %s; drop -q to read the session whole",
-				quotedQueries(query, cmd.Target.Or, " or "), src.Ref.Provider, src.Ref.SessionID)
+				quotedQueries(query, cmd.Target.Or), src.Ref.Provider, src.Ref.SessionID)
 		}
 		thread = turnsAround(thread, hits, aroundContext, query, cmd.Target.Or...)
 	}
@@ -327,28 +332,83 @@ func listAcross(ctx context.Context, roots session.Roots, opts session.ListOptio
 	// Looking outside the directory costs another list per agent. Only do
 	// that when the entire directory is empty and we will print the hints.
 	var b strings.Builder
-	b.WriteString("no sessions found")
-	if opts.Cwd != "" {
-		b.WriteString(" in ")
-		b.WriteString(opts.Cwd)
-	}
+	elsewhere := false
 	for i, name := range session.Providers {
-		err := failures[i]
-		if err == nil {
+		if failures[i] != nil {
+			fmt.Fprintf(&b, "\n  %v", failures[i])
+		} else if opts.Cwd != "" {
 			prov, _ := selectProvider(name)
-			err = noSessions(ctx, prov, roots, name, opts.Cwd)
+			if newest := newestElsewhere(ctx, prov, roots); newest != "" {
+				fmt.Fprintf(&b, "\n  %s: %s", name, newest)
+				elsewhere = true
+			}
 		}
-		fmt.Fprintf(&b, "\n  %v", err)
 	}
-	return nil, errors.New(b.String())
+	if elsewhere {
+		b.WriteString("\nlist them: catchup --all-dirs --list")
+	}
+	scope := ""
+	if opts.Cwd != "" {
+		scope = " in " + opts.Cwd
+		if b.Len() == 0 {
+			scope += " or anywhere else"
+		}
+	}
+	return nil, errors.New("no sessions found" + scope + b.String())
 }
 
-func quotedQueries(query string, or []string, sep string) string {
+// shellQuote quotes s for a command the reader will run as printed. A shell
+// still expands these characters inside double quotes.
+func shellQuote(s string) string {
+	if strings.ContainsAny(s, "\"$`\\!") {
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	return `"` + s + `"`
+}
+
+// queryFlags spells cmd's search as the flags that repeat it.
+func queryFlags(cmd Command) string {
+	flags := "-q " + shellQuote(cmd.Target.Query)
+	if len(cmd.Show) > 0 {
+		flags = "--show tools " + flags
+	}
+	for _, q := range cmd.Target.Or {
+		flags += " -q " + shellQuote(q)
+	}
+	return flags
+}
+
+// listing is the command that prints the rows cmd's rank counts.
+func listing(cmd Command) string {
+	line := "catchup " + cmd.Target.Provider
+	if cmd.AllDirs {
+		line += " --all-dirs"
+	}
+	if cmd.Dir != "" {
+		line += " --dir " + shellQuote(cmd.Dir)
+	}
+	if cmd.Target.Query == "" {
+		return line + " --list"
+	}
+	return line + " " + queryFlags(cmd)
+}
+
+// searchedOnly says what a query that found nothing left out, and how to
+// include it.
+func searchedOnly(cmd Command, cwd string) string {
+	scope := strings.TrimSpace(cmd.Target.Provider + " sessions")
+	if cwd != "" {
+		scope += " in " + cwd
+	}
+	return fmt.Sprintf("searched only %s; to search everything: catchup --all-dirs %s", scope, queryFlags(cmd))
+}
+
+func quotedQueries(query string, or []string) string {
 	terms := []string{strconv.Quote(query)}
 	for _, q := range or {
 		terms = append(terms, strconv.Quote(q))
 	}
-	return strings.Join(terms, sep)
+	return strings.Join(terms, " or ")
 }
 
 // hintWiderSearch says how a query that found nothing was narrowed. An empty
@@ -360,15 +420,11 @@ func hintWiderSearch(w io.Writer, cmd Command, cwd string) {
 		return
 	}
 	if cmd.Target.Provider != "" || cwd != "" {
-		scope := strings.TrimSpace(cmd.Target.Provider + " sessions")
-		if cwd != "" {
-			scope += " in " + cwd
-		}
-		fmt.Fprintf(w, "catchup: searched only %s; to search everything: catchup --all-dirs -q %s\n", scope, quotedQueries(query, cmd.Target.Or, " -q "))
+		fmt.Fprintln(w, "catchup:", searchedOnly(cmd, cwd))
 	}
 	isPhrase := func(q string) bool { return len(strings.Fields(q)) > 1 }
 	if isPhrase(query) || slices.ContainsFunc(cmd.Target.Or, isPhrase) {
-		fmt.Fprintln(w, "catchup: -q matches the words together, as one phrase; try a single word")
+		fmt.Fprintln(w, "catchup: -q matches the words together, as one phrase; try a single word, or repeat -q to match any of several")
 	}
 }
 
@@ -498,16 +554,20 @@ func noSessions(ctx context.Context, prov session.Provider, roots session.Roots,
 	if cwd == "" {
 		return fmt.Errorf("%s: no sessions anywhere", name)
 	}
-	return fmt.Errorf("%s: no sessions in %s; %s", name, cwd, absenceHint(ctx, prov, roots))
+	newest := newestElsewhere(ctx, prov, roots)
+	if newest == "" {
+		return fmt.Errorf("%s: no sessions in %s or anywhere else", name, cwd)
+	}
+	return fmt.Errorf("%s: no sessions in %s; %s; list them: catchup %s --all-dirs --list", name, cwd, newest, name)
 }
 
-// absenceHint reports where a provider's sessions are when the current
-// directory has none: the newest session's directory and age, or the fact
-// that the provider has no readable history at all.
-func absenceHint(ctx context.Context, prov session.Provider, roots session.Roots) string {
+// newestElsewhere reports where a provider's sessions are when the current
+// directory has none: the newest session's directory and age, or "" when the
+// provider has no readable history at all.
+func newestElsewhere(ctx context.Context, prov session.Provider, roots session.Roots) string {
 	sums, err := prov.List(ctx, roots, session.ListOptions{Limit: 1})
 	if err != nil || len(sums) == 0 {
-		return "no sessions anywhere"
+		return ""
 	}
 	s := sums[0]
 	where := s.Cwd
@@ -540,7 +600,12 @@ func locate(ctx context.Context, roots session.Roots, cmd Command, cwd string, c
 		return session.Source{}, err
 	}
 	if t.SessionID != "" {
-		return prov.Resolve(ctx, roots, t.SessionID)
+		src, err := prov.Resolve(ctx, roots, t.SessionID)
+		// A miss quotes the id; an unreadable store does not, and listing will not help it.
+		if err != nil && strings.Contains(err.Error(), strconv.Quote(t.SessionID)) {
+			err = fmt.Errorf("%w; full ids (newest %d, -n <N> for more): catchup %s --all-dirs --list --json", err, DefaultLimit, t.Provider)
+		}
+		return src, err
 	}
 	if id := current[t.Provider]; cmd.Action != "fork" && t.Rank == 0 && id != "" {
 		if src, err := prov.Resolve(ctx, roots, id); err == nil {
@@ -553,11 +618,15 @@ func locate(ctx context.Context, roots session.Roots, cmd Command, cwd string, c
 			return session.Source{}, err
 		}
 	}
-	if t.Rank > len(rows) {
-		return session.Source{}, fmt.Errorf("%s: rank %d out of range (%d matching sessions)", t.Provider, rank, len(rows))
+	if len(rows) == 0 && t.Query != "" {
+		return session.Source{}, fmt.Errorf("no session matches %s; %s", quotedQueries(t.Query, t.Or), searchedOnly(cmd, cwd))
 	}
 	if len(rows) == 0 {
 		return session.Source{}, noSessions(ctx, prov, roots, t.Provider, cwd)
+	}
+	if rank > len(rows) {
+		return session.Source{}, fmt.Errorf("%s: rank %d out of range (%s); list them: %s",
+			t.Provider, rank, plural(len(rows), "matching session", "matching sessions"), listing(cmd))
 	}
 	id := rows[rank-1].Ref.SessionID
 	if id == "" {
@@ -634,7 +703,7 @@ func turnsAround(t session.Thread, hits []int, context int, query string, or ...
 	}
 	t.Entries = kept
 	t.Query, t.Or = query, or
-	t.Excerpt = fmt.Sprintf("%s matched %s; source %s %s of %d", quotedQueries(query, or, " or "), plural(len(hits), "entry", "entries"),
+	t.Excerpt = fmt.Sprintf("%s matched %s; source %s %s of %d", quotedQueries(query, or), plural(len(hits), "entry", "entries"),
 		nounFor(len(kept), "entry", "entries"), strings.Join(ranges, ", "), total)
 	return t
 }

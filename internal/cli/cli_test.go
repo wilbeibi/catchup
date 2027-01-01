@@ -206,6 +206,35 @@ func TestEmptyStateHint(t *testing.T) {
 	}
 }
 
+// The caller is usually an agent with only the error to go on: it names the
+// wrong word and the command that finds the right one. Nothing else is printed,
+// so a fork that cannot start is never announced.
+func TestMistakesNameTheNextCommand(t *testing.T) {
+	roots := codexPairRoot(t)
+	here, empty := fxDir("/home/u/src/proj"), fxDir("/somewhere/else")
+	for _, tc := range []struct {
+		cwd, args, want string
+	}{
+		{here, "search parser", `unknown agent "search"`},
+		{here, "/2 parser", `unexpected extra argument "parser"`},
+		{here, "codex/9", "(2 matching sessions); list them: catchup codex --list"},
+		{here, "codex/9 --all-dirs -q parser", `(1 matching session); list them: catchup codex --all-dirs -q "parser"`},
+		{here, "codex --id sess", `no session with id "sess"; full ids (newest 20, -n <N> for more): catchup codex --all-dirs --list --json`},
+		{here, "fork codex --into gemini", `unknown agent "gemini"`},
+		{empty, "fork codex --into gemini", `unknown agent "gemini"`},
+		{empty, "codex/2", "no sessions in " + empty + "; newest is in " + here},
+		{empty, "codex/2 -q parser", `no session matches "parser"; searched only codex sessions in ` + empty},
+		// Agents with no history anywhere get no line.
+		{empty, "--list", "no sessions found in " + empty + "\n  codex: newest is in " + here},
+	} {
+		var errOut bytes.Buffer
+		err := Run(context.Background(), strings.Fields(tc.args), roots, nil, nil, nil, "test", tc.cwd, nil, io.Discard, &errOut)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || errOut.Len() > 0 {
+			t.Errorf("%s: error %v, stderr %q; want only %q", tc.args, err, errOut.String(), tc.want)
+		}
+	}
+}
+
 func TestListJSON(t *testing.T) {
 	out := runWithCwd(t, codexRoot(t), fxDir("/home/u/src/proj"), "codex", "--list", "--json")
 	var rows []map[string]any
@@ -254,6 +283,10 @@ func TestEmptyCrossAgentJSONListing(t *testing.T) {
 	for _, name := range []string{"opencode", "zcode"} {
 		if !strings.Contains(errOut.String(), name+" sessions omitted") {
 			t.Errorf("corrupt %s database was silent: %s", name, errOut.String())
+		}
+		err := Run(context.Background(), []string{name, "--id", "x"}, roots, nil, nil, nil, "test", cwd, nil, &out, &errOut)
+		if err == nil || strings.Contains(err.Error(), "full ids") {
+			t.Errorf("corrupt %s database read as a wrong id: %v", name, err)
 		}
 	}
 }
