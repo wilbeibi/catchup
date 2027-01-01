@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -365,7 +366,8 @@ func hintWiderSearch(w io.Writer, cmd Command, cwd string) {
 		}
 		fmt.Fprintf(w, "catchup: searched only %s; to search everything: catchup --all-dirs -q %s\n", scope, quotedQueries(query, cmd.Target.Or, " -q "))
 	}
-	if len(strings.Fields(query)) > 1 {
+	isPhrase := func(q string) bool { return len(strings.Fields(q)) > 1 }
+	if isPhrase(query) || slices.ContainsFunc(cmd.Target.Or, isPhrase) {
 		fmt.Fprintln(w, "catchup: -q matches the words together, as one phrase; try a single word")
 	}
 }

@@ -503,6 +503,7 @@ func TestCompressedRollouts(t *testing.T) {
 		{"synthesized alternative", session.ListOptions{Query: "absent", Or: []string{"exit status 1"}}, "sess-1"},
 		{"chunk-boundary", session.ListOptions{Query: "BOUNDARY_NEEDLE"}, "sess-big"},
 		{"native-title", session.ListOptions{Query: "Renamed Cold"}, "sess-other"},
+		{"native-title alternative", session.ListOptions{Query: "absent", Or: []string{"Renamed Cold"}}, "sess-other"},
 	}
 	for _, tc := range cases {
 		got, err := p.List(ctx, roots, tc.opts)

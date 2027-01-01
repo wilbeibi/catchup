@@ -164,6 +164,14 @@ func TestFailureViews(t *testing.T) {
 		strings.Contains(b.String(), "unrelated 404") {
 		t.Errorf("queried markdown did not isolate the matching failure:\n%s", b.String())
 	}
+	b.Reset()
+	queried.Query, queried.Or = "absent", []string{"exit status 1"}
+	if err := Thread(&b, queried, session.FormatMarkdown); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "FAIL\tcatchup") {
+		t.Errorf("queried markdown hid the failure its second term matched:\n%s", b.String())
+	}
 
 	b.Reset()
 	if err := Thread(&b, th, session.FormatAgent); err != nil {

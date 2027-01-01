@@ -42,8 +42,8 @@ Agents: `amp`, `codex`, `claude` (cc), `agy` (Antigravity), `cline`, `copilot`, 
 
 Add `--max-bytes 128K` to transcript reads unless the user already approved a larger load. Listings, metadata and `fork` do not take this flag.
 
-1. If the read fits, use the output directly. If the host would truncate it, redirect to a private `mktemp` file and read that file in chunks. Remove it when done.
-2. If the read exceeds the limit, stdout stays empty. Use the error's byte count to estimate tokens (bytes ÷ 4) and ask whether to load that slice or a smaller one. Wait for the answer.
+1. Redirect the read to a private `mktemp` file; printed output can be truncated. If it succeeds, read that file with the host's file-read tool, or in chunks, rather than rerunning a moving “latest” selector. Remove it when done.
+2. If the read exceeds the limit, the file stays empty. Use the error's byte count to estimate tokens (bytes ÷ 4) and ask whether to load that slice or a smaller one. Wait for the answer.
 3. Retry with the agent and `--id` from the error, without a rank or `--dir`. For a smaller slice keep the limit and replace `--since-compact` with `--last N`, or use `-q "topic"` for matching exchanges. For an approved large load remove the limit.
 
 ## Notes
