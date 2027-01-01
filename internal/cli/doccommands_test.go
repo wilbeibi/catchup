@@ -268,7 +268,7 @@ func TestExtractCommands(t *testing.T) {
 			if strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
 				t.Errorf("extracted\n  %v\nwant\n  %v", got, tt.want)
 			}
-			if bad := strings.Join(parseFailures("SCRATCH.md", cmds), "\n"); bad != tt.failure {
+			if bad := strings.Join(parseFailures("SCRATCH.md", cmds), "\n"); !strings.HasPrefix(bad, tt.failure) || (tt.failure == "") != (bad == "") {
 				t.Errorf("failures =\n%s\nwant\n%s", bad, tt.failure)
 			}
 		})

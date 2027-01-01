@@ -3,7 +3,9 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -222,7 +224,7 @@ func Parse(args []string) (Command, error) {
 			cmd.Skill = true
 		default:
 			if strings.HasPrefix(tok, "-") && tok != "-" {
-				return cmd, fmt.Errorf("unknown flag %q", tok)
+				return cmd, fmt.Errorf("unknown flag %q (want %s); run catchup --help", name, orList(helpFlags()))
 			}
 			if haveTgt {
 				if looksLikeSessionID(tok) {
@@ -278,6 +280,13 @@ func looksLikeSessionID(s string) bool {
 		}
 	}
 	return false
+}
+
+// helpFlags lists the long flags the help text documents.
+func helpFlags() []string {
+	flags := regexp.MustCompile(`--[a-z][a-z-]+`).FindAllString(helpText, -1)
+	slices.Sort(flags)
+	return slices.Compact(flags)
 }
 
 // showKinds maps a --show value to the optional entry kind it reveals.

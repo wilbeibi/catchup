@@ -216,6 +216,7 @@ func TestMistakesNameTheNextCommand(t *testing.T) {
 		cwd, args, want string
 	}{
 		{here, "search parser", `unknown agent "search"`},
+		{here, "codex --tail 5", `unknown flag "--tail" (want --agent, --all-dirs,`},
 		{here, "/2 parser", `unexpected extra argument "parser"`},
 		{here, "codex/9", "(2 matching sessions); list them: catchup codex --list"},
 		{here, "codex/9 --all-dirs -q parser", `(1 matching session); list them: catchup codex --all-dirs -q "parser"`},
@@ -767,7 +768,7 @@ func TestRunWarnsOnFullSkillCopy(t *testing.T) {
 		t.Errorf("--skill printed %q with stderr %q, want the manual alone", out, warn)
 	}
 	run("install-skill", "codex")
-	if _, warn := run("codex", "--list"); warn != "" {
+	if _, warn := run("codex", "--list"); strings.Contains(warn, path) {
 		t.Errorf("after install-skill: stderr = %q, want none", warn)
 	}
 }

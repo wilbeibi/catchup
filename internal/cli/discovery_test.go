@@ -201,6 +201,7 @@ func TestSearchMissNamesItsScope(t *testing.T) {
 		{[]string{"--all-dirs", "-q", "zebra"}, nil},
 		// The command survives a shell and keeps searching tool calls.
 		{[]string{"--show", "tools", "-q", "zebra $HOME"}, []string{"catchup --all-dirs --show tools -q 'zebra $HOME'", phrase}},
+		{[]string{"claude", "--list"}, []string{"claude: no sessions in " + cwd + " or anywhere else"}},
 		{[]string{"codex", "-q", "parser"}, nil}, // found
 	} {
 		var out, errOut bytes.Buffer

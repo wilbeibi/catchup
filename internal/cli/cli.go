@@ -202,6 +202,9 @@ func Run(ctx context.Context, args []string, roots session.Roots, current map[st
 			if err == nil {
 				summaries, err = prov.List(ctx, roots, opts)
 			}
+			if err == nil && len(summaries) == 0 && opts.Query == "" {
+				fmt.Fprintln(stderr, "catchup:", noSessions(ctx, prov, roots, cmd.Target.Provider, cwd))
+			}
 		}
 		if err != nil {
 			return err
